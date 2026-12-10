@@ -41,9 +41,8 @@ The marketplace follows a two-level structure:
 Maintenance commands live at the **marketplace root** in `.claude/commands/`:
 
 ```bash
-/update-greycat          # Sync greycat skill with latest library versions
-/update-greycat-c        # Update C SDK documentation
-/update-llamacpp         # Sync with upstream llama.cpp release
+/update_greycat          # Sync the greycat and greycat-c skills with upstream ../greycat
+/update_llamacpp         # Sync with upstream llama.cpp release
 ```
 
 These are **repo maintenance workflows**, not distributed with the skills.
