@@ -747,6 +747,8 @@ gc_object__field_to_type(field)
 | `gc_object__is_instance_of` | `bool gc_object__is_instance_of(const gc_object_t *self, u32_t of_type, gc_machine_t *ctx)` | Check if the object is an instance of a given type (supports inheritance and monomorphization — a `Box<String>` instance tests true against the generic declaration `Box`) |
 | `gc_object__finalize` | `void gc_object__finalize(gc_object_t *self, gc_machine_t *ctx)` | Finalize (destroy) the object |
 | `gc_object__release_partial` | `void gc_object__release_partial(gc_object_t *self, gc_machine_t *ctx)` | **New in 9.0 (not `gc_sdk`, runtime-internal).** Release an object whose load failed halfway, and what it already holds; one loaded into a block is detached first. For custom `load` callbacks that bail out. |
+| `gc_object__release_saved` | `void gc_object__release_saved(gc_object_t *self, const gc_machine_t *ctx)` | **New (upstream `270b34068`, not `gc_sdk`, runtime-internal).** Frees `self` once saved, as `gc_object__save` does when it finalizes; an object of a stub block is kept. |
+| `gc_object__is_plain_type` | `bool gc_object__is_plain_type(const gc_program_type_t *type)` | **New (upstream `270b34068`, not `gc_sdk`).** Whether the objects of `type` are saved field by field (`gc_object__save`), not by a saver of their own (`String`, `Array`, `Map`, ...). |
 | `gc_object__clone` | `gc_object_t *gc_object__clone(gc_object_t *self, gc_machine_t *ctx)` | Deep-clone `self`, returning a new (marked) object; the caller owns the mark and must `gc_object__un_mark` it. |
 
 > To create an object, use `gc_machine__create_object(ctx, type_id)` (or `gc_machine__create_return_type_object(ctx)`).

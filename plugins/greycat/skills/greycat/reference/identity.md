@@ -62,7 +62,7 @@ fn ping(): String { return "pong"; }              // anonymous — use only when
 
 A handful of stdlib endpoints are `@permission("public")` because they filter their *own* output by the caller's permission mask rather than gating the call: MCP `tools/list` and `runtime::OpenApi::v3` both drop every function the caller could not invoke, so reaching them anonymously discloses only the `public` endpoints. That pattern — public entry point, per-item filtering inside — is the only reason to make a listing endpoint public; a function that returns data rather than a filtered catalogue still needs a real permission.
 
-Identity management at runtime: `Identity::login`, `Identity::logout`, `Identity::sign_in`, `Identity::token`, `Identity::tokens`, `Identity::revoke_token`, `Identity::revoke_tokens`, `Identity::set_password`, `Identity::create`, `Identity::create_with_password`, `Identity::all`, `Identity::set_role`, `Identity::set_grants`, `Identity::grant`, `Identity::revoke`, `Identity::grant_permission`, `Identity::revoke_permission`, `Identity::remove`, `Identity::set_world`, `Identity::set_worlds`. CLI equivalents under `greycat user`.
+Identity management at runtime: `Identity::login`, `Identity::logout`, `Identity::sign_in`, `Identity::one_shot_token`, `Identity::peek_token`, `Identity::redeem_token`, `Identity::token`, `Identity::tokens`, `Identity::revoke_token`, `Identity::revoke_tokens`, `Identity::set_password`, `Identity::create`, `Identity::create_with_password`, `Identity::all`, `Identity::set_role`, `Identity::set_grants`, `Identity::grant`, `Identity::revoke`, `Identity::grant_permission`, `Identity::revoke_permission`, `Identity::remove`, `Identity::set_world`, `Identity::set_worlds`. CLI equivalents under `greycat user`.
 
 `@permission` is checked when a function is called over HTTP or as an MCP tool. A call from GCL code is not checked. `Identity::get_by_id`, `get_by_name`, `all`, `create`, `create_with_password`, `set_role`, `remove`, `grant`, `revoke`, `grant_permission`, `revoke_permission`, `set_world`, `set_worlds` and `Role::all` are `admin` over HTTP, but any caller runs them from GCL. An `@expose`d function that forwards untrusted input to them must check its caller itself (`Identity::has_permission("admin")`, for example). `Identity::token`, `tokens`, `revoke_token`, `revoke_tokens`, `set_password`, `set_grants`, `grants`, `granted_to` and `grant_of` do compare the caller to the identities they name, from GCL as well.
 
@@ -80,11 +80,13 @@ A token is what a request carries to run as an identity ([http.md, Authenticatio
 | --- | --- |
 | `Identity::login(name, password)` | issues a token valid for the server's `--validity`, labeled `login`, returns it and sets it as the `greycat` cookie |
 | `Identity::token(id, ttl, label)` | issues a token for the identity `id`, valid for `ttl` (`null` for `--validity`), with a label of up to 255 bytes (`null` for none, a longer one is cut) |
-| `Identity::tokens(name, offset, max)` | the tokens of `name` that have not expired, ordered by id, a page at a time, as `IdentityToken` (`id`, `label`, `created`, `expires`, `current`) |
+| `Identity::tokens(name, offset, max)` | the tokens of `name` that have not expired, ordered by id, a page at a time, as `IdentityToken` (`id`, `identity`, `label`, `created`, `expires`, `current`, `one_shot`) |
 | `Identity::revoke_token(name, id)` | revokes one token, `false` when `name` has no token `id` |
 | `Identity::revoke_tokens(name, keep_current)` | revokes every token of `name`, except the token of the call when `keep_current` is `true`, and returns how many it revoked |
 | `Identity::logout()` | revokes the token of the call and clears the cookie |
 | `Identity::sign_in(id, ttl)` | signs the call in as `id` without a password, as `login` does, for `ttl` (`null` for `--validity`). See [below](#a-sign-in-without-a-password) |
+| `Identity::one_shot_token(id, ttl, label)` | issues a one-shot token for `id`, valid for `ttl`, which authenticates no request. See [below](#a-sign-in-without-a-password) |
+| `Identity::peek_token(token)` / `Identity::redeem_token(token)` | the one-shot token `token`, or `null` when it is not a live one; `redeem_token` spends it |
 
 `current` is `true` for the token the call carries, which lets a "signed-in devices" page mark the session in use. A call from GCL code that no request started (`greycat run`, a scheduled task) carries none. A token id is below 2^53, so a JavaScript client reads it exactly.
 
@@ -103,26 +105,31 @@ A revoke applies to the next request, and it closes the `Task::events` streams o
 
 `Identity::sign_in(id, ttl)` opens the session `login` opens, without checking a password: it issues a token labeled `login`, valid for `ttl` (`null` for `--validity`), returns it, runs the rest of the call as `id`, and the response sets it as the `greycat` cookie with that expiry. The identity needs no password, so an account created with `Identity::create` signs in this way. It is the call behind a sign-in the program checks itself, such as a link sent by email. It is not `@expose`d and checks no permission, from GCL or otherwise, so the function calling it is `@permission("public")` (the visitor is not signed in yet) and must refuse whatever it has not verified. It throws `user not found: <id>` for an unknown id, and `the public identity cannot sign in` for id `0`.
 
-```gcl
-/// The identity each pending link signs in, by the SHA-256 of its secret.
-var pending_links: nodeIndex<String, int>;
+A link sent by email carries a one-shot token. `Identity::one_shot_token(id, ttl, label)` issues one for the identity `id`, valid for `ttl`, signed like any token and listed by `tokens` with `one_shot` set. It authenticates no request: carried in an `Authorization` header, a `greycat` cookie or an `?authorization=` link, the call runs as the anonymous caller. The program reads it instead. `Identity::peek_token(token)` returns it as an `IdentityToken` without spending it, to show whom the link signs in, and `Identity::redeem_token(token)` spends it and returns it. Both return `null` for a token that is not a one-shot token of this server, or is expired, revoked or redeemed, and two redeems of one token never both return it. `revoke_token` and `revoke_tokens` end a one-shot token like any other. `one_shot_token` is not exposed and checks no permission, and throws as `sign_in` does.
 
-/// Signs the visitor in with the secret of a link the server emailed them, once.
+```gcl
+/// Mails `name` a link that signs them in once, within a day.
+@expose
+@permission("admin")
+fn invite(name: String): String {
+    var id = Identity::get_by_name(name)?.id ?? -1;
+    return "https://app.example.com/welcome?link=${Identity::one_shot_token(id, 1day, "invite")}";
+}
+
+/// Signs the visitor in with the link the server mailed them, once.
 @expose
 @permission("public")
-fn redeem_link(secret: String): String {
-    var hash = Crypto::sha256hex(secret);
-    var id = pending_links.get(hash);
-    if (id == null) {
+fn redeem_link(link: String): String {
+    var redeemed = Identity::redeem_token(link);
+    if (redeemed == null) {
         throw "this link is not valid";
     }
-    pending_links.remove(hash);
-    Identity::sign_in(id, 30day);
+    Identity::sign_in(redeemed.identity, 30day);
     return Identity::current().name;
 }
 ```
 
-Keep the secret long and random (a `Uuid::v4()` or more), store only its hash, and let a link expire. A mail scanner opens every link it finds, so the page behind the link redeems it on a click rather than on load.
+`redeem_token` spends the token even when the call throws later, so check what the call needs before redeeming. A mail scanner opens every link it finds, so the page behind the link redeems it on a click rather than on load, and can call a function wrapping `peek_token` to say whom it signs in.
 
 ### Grants and per-user files
 

@@ -11,8 +11,6 @@ Every annotation, every modifier, with semantics and where each one is valid.
 - Modifiers (`private`, `static`, `abstract`, `native`)
 - `private` semantics in depth — the most-misused modifier
 
-`@deref` and `@iterable` are not documented here on purpose: they are tooling hints attached to the stdlib node tags (`node<T>`, `Array<T>`, etc.) so the lang can document the runtime-hardcoded `->` and `for-in` behavior. **Adding them to a user type does not grant those semantics** — the runtime ignores the tags and only treats its hard-coded set of types as iterable / dereferenceable.
-
 ## Syntax
 
 ```gcl
@@ -59,7 +57,7 @@ Recursively loads every `.gcl` file under `<project_dir>/<path>/`. **MUST** appe
 @include("models/user");
 ```
 
-Include roots must not overlap: reaching the same module twice is an `already declared module` error. Loading order does not affect resolution — visibility is whole-graph.
+Include roots must not overlap: reaching the same module twice is a resolution error (module `<name>` is already declared). Loading order does not affect resolution — visibility is whole-graph.
 
 ### `@permission("name", "description")`
 
@@ -149,7 +147,7 @@ Without `@permission`, an `@expose` function defaults to requiring `api` (authen
 
 ### `@reserved`
 
-Marks a stdlib function the server answers from its HTTP thread, **without taking a task slot**, even for a call with a `task` header (the answer then carries the response header `task: none`). Some of them also have a native the VM runs when GCL code calls them (`Task::running`, `Task::cancel`, `Task::is_running`). The others raise a runtime error there. Typically paired with `@expose` + `native` on stdlib introspection / admin endpoints. A `@reserved` function the server has no answer for is answered `500`.
+Marks a stdlib function the server answers from its HTTP thread, **without taking a task slot**, even for a call with a `task` header (the answer then carries the response header `task: none`). Some of them also have a native the VM runs when GCL code calls them (`Task::running`, `Task::cancel`, `Task::is_running`). The others raise a runtime error there. Typically paired with `@expose` + `native` on stdlib introspection / admin endpoints. Only the stdlib may use it: in any other code it is a compile error, since the server answers `500` for a `@reserved` function it has no handler for.
 
 ```gcl
 @expose
@@ -213,7 +211,7 @@ Files outside `_test.gcl` are packaged normally.
 
 #### `setup()` / `teardown()` lifecycle
 
-A module may declare module-level `fn setup()` and `fn teardown()`. `greycat test` runs `setup()` once before the module's tests, then each `@test` in source-definition order, then `teardown()` once at the end. Each of them is a task, as an RPC call is, on a store of the module's own (see [cli.md § greycat test](cli.md#greycat-test-function)). **Tests share module state**: a write commits when its function returns, so what `setup()` writes to module-level node variables is read by every later test of the module, and what a test writes by the next ones.
+A module may declare module-level `fn setup()` and `fn teardown()`. `greycat test` runs `setup()` once before the module's tests, then each `@test` in source-definition order, then `teardown()` once at the end. Each of them is a task, as an RPC call is, on a store of the module's own (see [cli.md § greycat test](cli.md#greycat-test-name)). **Tests share module state**: a write commits when its function returns, so what `setup()` writes to module-level node variables is read by every later test of the module, and what a test writes by the next ones.
 
 ```gcl
 private var counter: node<int?>;
@@ -238,7 +236,7 @@ fn test_b() {
 }
 ```
 
-The store of the module, what a failed test leaves of it, and how a test passes or fails are in [cli.md](cli.md#greycat-test-function); a test that calls `await` or `spawn` is in [tasks.md](tasks.md#workers-tasks-and-jobs).
+The store of the module, what a failed test leaves of it, and how a test passes or fails are in [cli.md](cli.md#greycat-test-name); a test that calls `await` or `spawn` is in [tasks.md](tasks.md#workers-tasks-and-jobs).
 
 `greycat test` reports the lifecycle hooks alongside the tests (each appears in the output with `ok (Nus)`), so the count of "tests success" includes setup/teardown invocations.
 
@@ -371,7 +369,7 @@ u.password_hash = "new_hash";                               // ERROR: not writte
 
 ### `static`
 
-Class-level. A `static` attribute is a single shared value across all instances and is **readonly** — assignment is rejected. A `static fn` has no `this` and is called via `Type::name(args)`:
+Class-level. A `static` attribute is a single shared value across all instances and is **readonly** — assignment is rejected. Its initializer is a scalar literal (number, string, char, time, duration, `geo{lat, lng}`, `true`, `false`, `null`) or an enum entry. Any other expression is a compile error. A `static fn` has no `this` and is called via `Type::name(args)`:
 
 ```gcl
 type MathLimits {

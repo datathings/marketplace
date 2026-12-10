@@ -6,8 +6,8 @@ Reach for this when reasoning about assignability, nullability, generics, narrow
 
 - Primitive and value types
 - Nullability rules
-- Null-flow narrowing
-- Generic types and invariance
+- Null-flow narrowing (a call ends the narrows on fields)
+- Generic types and covariance
 - Inheritance and `extends`
 - The `is` operator (type test + narrowing)
 - The `as` operator (cast)
@@ -73,7 +73,7 @@ fn use(maybe: int?) {
 
 ### Typed locals
 
-A local declared with a type only takes a value of that type: `var x: T = e;`, `x = e;` and `x ?= e;` fail to compile when `e` is of a type that does not fit `T`, such as `any`, another type, or `T?` into a `T`. The error names the local and its line: `local x is declared project::User and cannot hold a core::any: cast it with 'as'`. Cast with `as T`, which checks the value at runtime, or eliminate the null first. A local declared `T` is a `T` when read and a call is of the return type its function declares, so copying one typed local into another of the same type always compiles.
+A local declared with a type only takes a value of that type: `var x: T = e;`, `x = e;` and `x ?= e;` fail to compile when `e` is of a type that does not fit `T`, such as `any`, another type, or `null` into a `T`. A `T?` value compiles into a `T` local, which a guard such as `if (x != null)` makes sound, so eliminate the null first. The error names the local and its line: `` local x is declared `project::User` and cannot hold a `any`: cast it with 'as' ``. Cast with `as T`, which checks the value at runtime, or eliminate the null first. A local declared `T` is a `T` when read and a call is of the return type its function declares, so copying one typed local into another of the same type always compiles.
 
 ```gcl
 fn load(raw: any, maybe: User?) {
@@ -85,6 +85,27 @@ fn load(raw: any, maybe: User?) {
 ```
 
 A value whose type the compiler does not know at that point, such as an element read with `arr[i]`, is stored without a check.
+
+### Typed slots
+
+Every other slot with a declared type refuses at compile time a value proven of a type that does not fit it: a return, an argument of a function or method the compiler resolves (a method of a specialization such as `Array<String>.add` included), a field of an object literal or a field store, an `Array` element written with `xs[i] = v`, and a typed `for` variable. The error points at the value, or at the declaration of a `for` variable, and names the slot: `` return value of type `int` is not assignable to return type `String` of foo ``, `` argument of type `int` is not assignable to parameter s of type `String` ``, `` value of type `int` is not assignable to field s of type `String` ``, `` loop variable v is declared `String` and cannot hold a `int` ``. An `int` is not a `float` there either. A typed `for` variable also refuses what a container typed `any`, `Array`, `Array<any?>` or `Map` holds (`any` keys, `any?` elements), since no cast can stand between them: leave the variable untyped and cast it in the body (`var f = v as float;`). Elsewhere a value of type `any`, a `T?` into a `T`, and an argument of a function held in a variable are checked when the code runs.
+
+```gcl
+type Box<V> {
+    v: V;
+}
+
+fn label(x: int): String {
+    return x * 2; // ERROR: int does not fit String
+}
+
+fn main() {
+    var b = Box<String> { v: 1 }; // ERROR: int does not fit String
+    var xs = Array<String> {};
+    xs.add(1); // ERROR: int does not fit String
+    for (i: int, v: float in [1, 2]) {} // ERROR: int does not fit float
+}
+```
 
 ### Operations that require non-null receivers
 
@@ -120,6 +141,38 @@ x = something_not_null();        // x: T after this assignment
 
 Reassignment to a nullable value re-introduces null possibility. The lang joins narrows across `if`/`else` paths.
 
+### A call ends the narrows on fields
+
+A narrow on a local (`x`) lasts until `x` is assigned. A narrow on a member (`s.user`, `this.x`, `a.b.c`, `a[0]`, `n->f`) lasts only until the next call, whatever the callee: nothing in a signature says what a function writes. This holds for null checks and for `is` alike.
+
+```gcl
+type Session {
+    user: String?;
+}
+
+fn audit(s: Session) {
+    s.user = null;
+}
+
+fn greet(s: Session) {
+    if (s.user != null) {
+        println(s.user.size()); // OK: nothing ran since the check
+        audit(s);
+        println(s.user.size()); // possibly-null: `audit` may have written `s.user`
+    }
+}
+
+fn greet_local(s: Session) {
+    var user = s.user;
+    if (user != null) {
+        audit(s);
+        println(user.size()); // OK: a call cannot write a local
+    }
+}
+```
+
+Read the member into a local, test the local, and use the local. One exception: the fields of an object built in the function with a literal (`var s = Session { user: "ada" };`) keep their narrows across calls, as long as `s` is not passed, stored or returned.
+
 ### `??` and `!!`
 
 ```gcl
@@ -130,7 +183,7 @@ var len2: int = s!!.size();        // !! is the unsafe escape — assert non-nul
 
 `!!` is **postfix**. It compiles to a runtime null-check that throws `` `!!` found null `` on null, then types the expression as non-null.
 
-## Generic types and invariance
+## Generic types and covariance
 
 Generic parameters use angle brackets and bare identifiers. There are no bounds (`T: SomeBound` is not GreyCat syntax).
 
@@ -147,36 +200,40 @@ fn first<T>(arr: Array<T>): T? {
 }
 ```
 
-### Strict invariance
+### Covariance
 
-GreyCat generics are **invariant** in their arguments. `Array<int>` is **not** assignable to `Array<float>`, and `Array<int?>` is **not** assignable to `Array<int>`.
-
-Though, greycat allows `any` and `any?` pass-through:
+A generic type is **covariant** in its arguments: a `G<A>` is accepted where a `G<B>` is declared when an `A` is accepted where a `B` is. An `Array<Sub>` fits an `Array<Base>`, an `Array<Sub?>` and an `Array<any>`. The reverse is refused (`Array<Base>` into `Array<Sub>`, `Array<int?>` into `Array<int>`), and so are unrelated arguments (`Array<int>` into `Array<float>`).
 
 ```gcl
-fn take_any(_: Array<any>) {}
-fn take_any_nullable(_: Array<any?>) {}
-fn take_int(_: Array<int>) {}
-fn take_int_nullable(_: Array<int?>) {}
+abstract type Base {}
+
+type Sub extends Base {}
+
+type Other extends Base {}
+
+fn count(xs: Array<Base>): int {
+    return xs.size();
+}
+
+fn replace_first(xs: Array<Base>, x: Base) {
+    xs[0] = x;
+}
 
 fn main() {
-    var ints = [1, 2, 3]; // inferred as Array<int>
-    take_any(ints);          // OK
-    take_any_nullable(ints); // OK
-    take_int(ints);          // OK
-    take_int_nullable(ints); // ERROR: Array<int> not assignable to Array<int?>
-
-    var ints_nullable = Array<int?> { 0, null, 2 };
-    take_any(ints_nullable);          // OK
-    take_any_nullable(ints_nullable); // OK
-    take_int(ints_nullable);          // ERROR: Array<int?> not assignable to Array<int>
-    take_int_nullable(ints_nullable); // OK
+    var subs = Array<Sub> { Sub {} };
+    println(count(subs)); // an Array<Sub> is an Array<Base>
+    replace_first(subs, Sub {});
+    replace_first(subs, Other {}); // throws: `subs` is an Array<Sub>
 }
 ```
 
-This holds for **every** generic, including built-ins: `Map<K, V>`, `Tuple<T, U>`, `nodeIndex<K, V>`, `nodeSet<V>`, `nodeIndexSet<K, V>`, `nodeTime<T>`, `nodeTimeSet<T>`, etc.
+A value keeps the arguments it was built with, whatever type it is seen through, and the runtime checks every write against them: the last call throws `wrong type found for parameter value type Other found while Sub expected`. The same holds for a field of a generic type (`cannot assign ... and property v`) and for `null` written through an `Array<Sub?>` view of an `Array<Sub>`. So a function that writes into a generic parameter can throw on a value of a narrower type. `is` follows the same rule, so `xs is Array<Base>` is true for an `Array<Sub>`. To test the exact arguments of a value, compare its type: `type::of(xs) == Array<Base>` is false for an `Array<Sub>`.
 
-Node types are the exception: they are covariant in their arguments. A `node<Sub>` is accepted where a `node<Base>` or a `node<Sub?>` is declared, and a `nodeTime<float>` where a `nodeTime<float?>` is, but a `node<Sub?>` is not accepted where a `node<Sub>` is. The runtime checks the type a node was created with where GCL code passes, returns or stores one, so a `node<B>` that reaches a `node<A>` parameter through `any` raises `argument of type 'node<B>' is not assignable to parameter 'n' of type 'node<A>'`. `node<any>` and `node<any?>` take any node of the kind. A node built by generic code, as `node<T> { v }` in a generic function, records no type argument (`is node<Foo>` is false on it) and is accepted as any specialization of its kind. Decoders (`Json`, `CsvReader`, `GcbReader`), `type::field_set` and natives do not check: a field may then hold a node of another type, and `n->` on it raises `the node holds a B, not the A its type declares`. A `for` over a node collection whose declared type gives its elements raises `the nodeList is not the nodeList<A> its type declares` on a collection of another type and on one built by generic code, so declare such a collection with its concrete type (`nodeList<Foo> {}`) outside generic code.
+This holds for **every** generic, including built-ins: `Map<K, V>`, `Tuple<T, U>`, `node<T>`, `nodeIndex<K, V>`, `nodeSet<V>`, `nodeIndexSet<K, V>`, `nodeTime<T>`, `nodeTimeSet<T>`, etc.
+
+A specialization fits its generic declared raw, as an argument too: an `Array<int>` is an `Array`, so a `nodeTime<Array<int>>` is accepted where a `nodeTime<Array>` is.
+
+On nodes, the runtime checks the type a node was created with where GCL code passes, returns or stores one, so a `node<B>` that reaches a `node<A>` parameter through `any` raises `argument of type 'node<B>' is not assignable to parameter 'n' of type 'node<A>'`, and `x as node<A>` raises `casting node<B> to node<A> is not allowed`. A node the task's snapshot does not hold is no `node<T>`: `is` is false and `as` raises `casting core::node to node<A> is not allowed: node <id> is not in the task's snapshot`. That is a node another task created after this one started, as `Task::result` answers it, so use the results of sub-tasks through `await` (see [tasks.md](tasks.md#workers-tasks-and-jobs)). `node<any>` and `node<any?>` take any node of the kind. A node built by generic code, as `node<T> { v }` in a generic function, records no type argument (`is node<Foo>` is false on it) and is accepted as any specialization of its kind. Decoders (`Json`, `CsvReader`, `GcbReader`), `type::field_set` and natives do not check: a field may then hold a node of another type, and `n->` on it raises `the node holds a B, not the A its type declares`. A `for` over a node collection whose declared type gives its elements raises `the nodeList is not the nodeList<A> its type declares` on a collection of another type and on one built by generic code, so declare such a collection with its concrete type (`nodeList<Foo> {}`) outside generic code.
 
 ### "Raw" forms
 
@@ -304,7 +361,7 @@ var f = fn (r: Foo) { r.method(); };  // call later with the receiver: `f(obj);`
 | `any?` | Top type including null. Common return type for "anything."                                                                           |
 | `null` | The meta-type of the `null` literal. Rarely written in source; useful for `is null` and reflective APIs.                              |
 
-`any` is **not** a generic parameter. `Array<any>` is a concrete type (the array can hold heterogeneous non-null values), and it accepts any `Array<T>` (the `any` exception to invariance).
+`any` is **not** a generic parameter. `Array<any>` is a concrete type (the array can hold heterogeneous non-null values), and it accepts any `Array<T>` with a non-null `T`.
 
 ## `typeof` and `type` reflection
 
@@ -324,6 +381,7 @@ type::of(value)              // returns the type of value
 type::all()                  // every type in the program
 some_type.fields()           // attributes
 some_type.nb_enum_values()   // enum entry count
+type::enum_values(Color)     // Array<Color>, every entry of the enum
 ```
 
 ## Subtyping summary
@@ -336,7 +394,7 @@ some_type.nb_enum_values()   // enum entry count
 | `Super` → `Sub`                                                  | Requires `as Sub`. Best paired with `is Sub` first.                                       |
 | `T` → `any`                                                      | Implicit.                                                                                 |
 | `any` → `T`                                                      | Requires `as T`.                                                                          |
-| `Array<int>` → `Array<any>`                                      | **Allowed.** Generics are invariant BUT `any` is an exception.                            |
+| `Array<int>` → `Array<any>`, `Array<Sub>` → `Array<Super>`       | **Allowed.** Generics are covariant, and writes are checked at runtime.                   |
 | `nodeTime<float>` → `nodeTime`                                   | Allowed because `nodeTime` is sugar for `nodeTime<any?>`.                                 |
 | `nodeTimeSet<T>` → `nodeTime<T>`, `nodeGeoSet<T>` → `nodeGeo<T>` | Refused: a set kind is no subtype of its base kind ([nodes.md](nodes.md#nodetimesett)). |
 

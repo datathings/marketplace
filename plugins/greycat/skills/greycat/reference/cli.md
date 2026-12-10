@@ -145,9 +145,9 @@ See [webapp.md](webapp.md) for the one prescribed webapp stack (VitePlus + MPA +
 
 Compiles the project to a `project.gcp` (GreyCat package) artifact alongside `project.gcl`. Stripped of every `*_test.gcl` module. Use to produce a deployable package without starting the runtime. A `project.gcp` of another `.gcp` format version, which is every one 8.x built, is refused: rebuild it with `greycat build`. So is one whose bytecode holds a jump, a stack depth or an id the runtime would follow out of range, as a damaged or hand-made file can: the error names the function and the op at fault. `--native` also compiles the functions to native code, into `project.gcn`: see [Native code](#native-code).
 
-### `greycat test [function]`
+### `greycat test [name]`
 
-Builds the project (including `*_test.gcl` modules), then runs every function annotated with `@test` (or just `function` if specified). Reports pass/fail counts. `--quiet` hides successful tests. Exit code is non-zero when anything failed. See [annotations.md § @test](annotations.md). `--native` runs the tests through native code: see [Native code](#native-code).
+Builds the project (including `*_test.gcl` modules), then runs every function annotated with `@test`, or those `name` selects: a module name runs the tests of that module, `mod::fn` one test, and a bare function name the test of that name when no module has it. Reports pass/fail counts. `--quiet` hides successful tests. Exit code is non-zero when anything failed. See [annotations.md § @test](annotations.md). `--native` runs the tests through native code: see [Native code](#native-code).
 
 - Each module runs on a store of its own, which starts empty, and the store is removed when the module ends. `setup`, each `@test` and `teardown` are tasks on it, as an RPC call is, in source order: a write commits when the function returns and the module's later tests read it, a test that fails or throws commits nothing, and a test whose commit fails, such as an `incompatible fusion` against a task it spawned, fails with that error. Another module never sees the store.
 - `await` and `spawn` in a test are those of any task: see [tasks.md](tasks.md#workers-tasks-and-jobs).
@@ -178,11 +178,11 @@ greycat fmt --mode=check   # exit non-zero on formatting drift
 greycat lint               # exit non-zero on any error or warning
 ```
 
-These delegate to the `lang` library, loaded from `lib/lang/` or `~/.greycat/lib/lang/`. When it is absent they exit `127`; reinstall greycat, or pin the library with `@library("lang", "<version>");` and run `greycat install`. Full reference in [lang.md](lang.md).
+These delegate to the `lang` library, loaded from `lib/lang/`, then `$GREYCAT_HOME/lib/lang/` (`~/.greycat/lib/lang/` when `GREYCAT_HOME` is unset). When it is absent they exit `127`; reinstall greycat, or pin the library with `@library("lang", "<version>");` and run `greycat install`. When it is not the one of this `greycat` (the `lang` of GreyCat 8, or one writing a program format this `greycat` does not read) they exit `126` and say how to replace it: `greycat upgrade <version> --with_lang` for the global one. Full reference in [lang.md](lang.md).
 
 ### `greycat install`
 
-Reads every `@library` pragma in the project closure (normally all in `project.gcl`) and downloads each library + the matching core binary into `lib/<name>/` and `bin/`. Skips libraries already at the requested version (tracked in `lib/installed`).
+Reads every `@library` pragma in the project closure (normally all in `project.gcl`) and downloads each library + the matching core binary into `lib/<name>/` and `bin/`. Skips a library already at the requested version (tracked in `lib/installed`) whose files still match the checksum recorded at install, and installs it again when one is missing or modified: never edit an installed `lib/<name>/`. A library declared without a version (`@library("mine");`) is the project's own and is never touched.
 
 Downloads each archive from the registry of its major: `https://registry.greycat.io` for GreyCat 9 and newer (unless [Registries](#registries) names another one), `https://get.greycat.io` for GreyCat 8 and older. The registry answers its URL for this machine's target, or for `noarch`. Libraries of the `toolchain` tier (`std`, `lang`, `rust`, `sdk_web`) download anonymously. Any other library needs a registry token, which [`greycat login`](#greycat-login--greycat-logout) stores once (see [libraries.md](libraries.md#tiers-and-tokens)).
 
@@ -350,7 +350,7 @@ Options can be passed on the command line (`--name=value`) or as environment var
 | `--validity` / `GREYCAT_VALIDITY`       | `24h`              | `serve`, `token`                    | TTL for session tokens.                                                                                                                                                                                                            |
 | `--label` / `GREYCAT_TOKEN_LABEL`       | none               | `token`                             | Label of the token, as `Identity::tokens` lists it.                                                                                                                                                                                |
 | `--tz` / `GREYCAT_TZ`                   | host TZ            | `run`, `serve`                      | Default IANA timezone (e.g. `Europe/Luxembourg`).                                                                                                                                                                                  |
-| `--compiler` / `GREYCAT_COMPILER`       | `c`                | `build`, `run`, `test`, `serve`, `dev`, `codegen`, `bytecode` | Compiler that builds the project. `c` is the one built into `greycat`. `lang` is the one of the language tools in `lib/lang` (`./lib/lang`, else `~/.greycat/lib/lang`; those `greycat lint` and `greycat fmt` run), which refuses a program on any error `greycat lint` reports, libraries included. `install` always uses `c`. |
+| `--compiler` / `GREYCAT_COMPILER`       | `c`                | `build`, `run`, `test`, `serve`, `dev`, `codegen`, `bytecode` | Compiler that builds the project. `c` is the one built into `greycat`. `lang` is the one of the language tools in `lib/lang` (`./lib/lang`, else `$GREYCAT_HOME/lib/lang`, `~/.greycat/lib/lang` when unset; those `greycat lint` and `greycat fmt` run), which refuses a program on any error `greycat lint` reports, libraries included. `install` always uses `c`. |
 | `--native` / `GREYCAT_NATIVE`           | `false`            | `build`, `test`                     | Compile the functions to native code: into `project.gcn` (`build`), or into a temporary directory for the run (`test`). See [Native code](#native-code). |
 | `--native_load` / `GREYCAT_NATIVE_LOAD` | `true`             | `run`, `serve`, `dev`, `test`       | Run the functions of `project.gcn` natively when it is there. `false` runs everything interpreted. |
 | `--mode` / `GREYCAT_MODE`               | none               | (global)                            | If set, runs as if the user had typed that command. Values: `serve`, `run`.                                                                                                                                                        |
@@ -448,7 +448,7 @@ The file holds a credential: keep it `0600`. The CLI warns when other users can 
 A project picks its GreyCat major with its `std` pin, and the global `greycat` (the one on `PATH`, usually `~/.greycat/bin/greycat`) may be of the other major. Two rules decide what happens:
 
 - `install` and `upgrade` always run in the global binary. Every other command, run as `greycat` from `PATH` inside a project, re-execs into the project's `bin/greycat` (see [Binary discovery](#binary-discovery-bingreycat)). Only the first `install` of a project depends on the global major.
-- `lint`, `fmt` and `lsp` load the project's `lib/lang/`, else the global `~/.greycat/lib/lang/`. A global `lang` of the other major checks the wrong grammar (a GreyCat 8 `lang` rejects a `nodeIndexSet` module variable). `greycat install lang` pins `lang` on the branch and major of the `std` pin, which ends the mismatch.
+- `lint`, `fmt` and `lsp` load the project's `lib/lang/`, else the global `$GREYCAT_HOME/lib/lang/` (`~/.greycat/lib/lang/` when `GREYCAT_HOME` is unset). A GreyCat 9 `greycat` refuses a GreyCat 8 `lang` (exit `126`). A GreyCat 8 `greycat` does not check, and its `lang` analyses GreyCat 9 sources with the wrong grammar: it rejects a `nodeIndexSet` module variable, and can run without end. `greycat install lang` pins `lang` on the branch and major of the `std` pin, which ends the mismatch.
 
 **Global GreyCat 9, GreyCat 8 project.** Nothing to set up, since a GreyCat 9 `install` fetches an 8.x pin from `get.greycat.io`:
 
@@ -525,6 +525,7 @@ See [http.md](http.md) for the auth / request lifecycle details.
 - `0` — success.
 - `1` — generic CLI error (missing file, bad option). Also `lint` / `fmt --mode=check` reporting drift.
 - `2` — compile/load error (program not buildable, or storage couldn't be upgraded).
+- `126` — `lint` / `fmt` / `lsp` / `doc` / `install` found a `lang` library that is not the one of this `greycat`.
 - `127` — `lint` / `fmt` / `lsp` invoked without the `lang` library available.
 
 `greycat <cmd> -h` is the source of truth for what flags `<cmd>` accepts on the version of `greycat` you have installed.

@@ -460,7 +460,7 @@ When `parsed`, the fields hold the **negated** offset (add them to `tm_hour` / `
 | `gc_strftime_safe` | `size_t gc_strftime_safe(char *s, size_t maxsize, const char *format, const gc_tm_t *t, i32_t utc_offset)` | Format a time with a `strftime`-style format string. |
 | `gc_dtz_time__print` | `u32_t gc_dtz_time__print(i64_t epoch_us, u32_t tz, const char *format_c_str, char *out, u32_t out_cap)` | Format a timestamp with timezone into a char buffer. Returns bytes written. |
 | `gc_dtz_time__parse` | `bool gc_dtz_time__parse(const char *str, u32_t len, u32_t tz, i64_t *out_epoch_us)` | Parse a date/time string with timezone context into a UTC epoch (microseconds). Returns `true` on success. |
-| `gc_dtz_time__parse_format` | `bool gc_dtz_time__parse_format(const char *str, u32_t len, const char *format, u32_t format_len, u32_t tz, i64_t *out_epoch_us)` | Parse a date/time string against an explicit `format` (the counterpart of `gc_dtz_time__print`). The format leaves the instant naive, so `tz` is the zone it is read in. Returns `false` when the input does not match the format, or names an instant the zone does not have. |
+| `gc_dtz_time__parse_format` | `bool gc_dtz_time__parse_format(const char *str, u32_t len, const char *format, u32_t format_len, u32_t tz, i64_t *out_epoch_us)` | Parse a date/time string against an explicit `format` (the counterpart of `gc_dtz_time__print`). The format leaves the instant naive, so `tz` is the zone it is read in. Returns `false` when the input does not match the format, has more than whitespace after it, or names an instant the zone does not have (upstream `270b34068`: trailing non-whitespace now fails). |
 
 > **Removed in 8.3 (breaking).** `GC_MKTIME_MAX_TM_YEAR`, `GC_MKTIME_MIN_YEAR`, and `GC_MKTIME_MAX_YEAR` are gone from `gc/time.h`, no replacement — code referencing any of the three no longer compiles. This isn't just dead-code cleanup: those macros documented `gc_mktime_safe`'s year-at-a-time loop and its ±10000-year cap; the loop was replaced by a constant-time closed-form inverse (`days_from_civil`), so `gc_mktime_safe`'s usable range widened to whatever `tm_year` can hold — fixing `time::min`/`time::max` failing to round-trip through `Date`.
 
@@ -576,7 +576,7 @@ typedef struct {
 
 ### Functions (WASM only)
 
-Standard math functions: `abs`, `fabs`, `fabsf`, `hypotf`, `hypot`, `sin`, `sqrtf`, `sqrt`, `div`, `llabs`, `labs`, `exp`, `pow`, `powl`, `log`, `log2`, `log2l`, `cos`, `tan`, `atan`, `atan2`, `round`, `floor`, `ceil`, `ceill`, `isnan`, `isfinite`, `signbit` (new in 8.4).
+Standard math functions: `abs`, `fabs`, `fabsf`, `hypotf`, `hypot`, `sin`, `sqrtf`, `sqrt`, `div`, `llabs`, `labs`, `exp`, `pow`, `powl`, `log`, `log2`, `log2l`, `cos`, `tan`, `atan`, `atan2`, `round`, `floor`, `fma` (new, upstream `270b34068`: `f64_t fma(f64_t x, f64_t y, f64_t z)`), `ceil`, `ceill`, `isnan`, `isfinite`, `signbit` (new in 8.4).
 
 ### Usage Examples
 

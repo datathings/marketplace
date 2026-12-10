@@ -187,7 +187,8 @@ Pin tests to a separate directory and include it from `project.gcl`:
 
 ```sh
 greycat test                    # run every @test function
-greycat test test_echo          # run a single test by name
+greycat test api_test           # run the tests of one module
+greycat test api_test::test_echo  # run a single test
 ```
 
 `greycat build` strips every `*_test.gcl` module from the production `.gcp` automatically.
@@ -246,17 +247,18 @@ The new identity signs in at once. A taken name, an empty password and an unknow
 
 The runtime stores an ABI snapshot in `gcdata/abi` next to the program. On rebuild, the compiler diffs the new program against the snapshot and migrates compatible changes:
 
-| Change                                                          | Migrates automatically?                                  |
-| --------------------------------------------------------------- | -------------------------------------------------------- |
-| Add a nullable attribute                                        | Yes — existing instances read it as `null`.              |
-| Add a non-null attribute with a default                         | Yes — existing instances get the default.                |
-| Add a non-null attribute without default                        | No — load fails. Provide a default or write a migration. |
-| Remove an attribute                                             | Yes — value is dropped on next save.                     |
-| Rename an attribute                                             | No — looks like remove + add.                            |
-| Change an attribute's type to a wider one (e.g. `int` → `int?`) | Yes.                                                     |
-| Change an attribute's type to a narrower one                    | No — load fails, except on a stored `null` (see below).  |
-| Add/remove an enum entry                                        | Add: yes. Remove: only if no instance references it.     |
-| Rename a type                                                   | No — looks like a new type.                              |
+| Change                                                           | Migrates automatically?                                                                                                                                                                                           |
+| ---------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Add a nullable attribute                                         | Yes — existing instances read it as `null`.                                                                                                                                                                       |
+| Add a non-null attribute with a default                          | Yes — existing instances get the default.                                                                                                                                                                         |
+| Add a non-null attribute without default                         | No — load fails. Provide a default or write a migration.                                                                                                                                                          |
+| Remove an attribute                                              | Yes — value is dropped on next save.                                                                                                                                                                              |
+| Rename an attribute                                              | No — looks like remove + add.                                                                                                                                                                                     |
+| Change an attribute's type to a wider one (e.g. `int` → `int?`)  | Yes.                                                                                                                                                                                                              |
+| Change an attribute's type to a narrower one                     | No — load fails, except on a stored `null` (see below).                                                                                                                                                           |
+| Change a node attribute's type argument (`node<A>` to `node<B>`) | Kept when the new argument is the old one, a supertype of it or `any`. Otherwise dropped: a nullable attribute reads `null`, a non-nullable one fails the load, a module variable starts over with an empty node. |
+| Add/remove an enum entry                                         | Add: yes. Remove: only if no instance references it.                                                                                                                                                              |
+| Rename a type                                                    | No — looks like a new type.                                                                                                                                                                                       |
 
 Making a nullable attribute non-null (`T?` to `T`) loads, but a stored `null` stays as it is. Reading the attribute answers `null` in spite of its type, and calling a method on it throws (`type null has no function named get`). Fill the stored nulls once, before the non-null version serves requests, with a `greycat run` task. Run it while the attribute is still nullable, or after the change by reading the attribute through an `any?` local. A direct `== null` test on the non-null attribute does see the stored `null` at runtime, but `greycat lint` reports it as `decidable-condition` (always false) and its branch as unreachable.
 

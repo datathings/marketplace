@@ -15,7 +15,7 @@ What a running GreyCat process reports about itself. Reach here when the task is
 
 Levels (lowest → highest verbosity): `none`, `error`, `warn`, `info`, `trace`. Set with `--log` or `GREYCAT_LOG`. The levels only gate the log: runtime metrics have their own switch, `GREYCAT_METRICS` (see Metrics stream below).
 
-GCL-side functions (in `lib/std/runtime.gcl`):
+GCL-side functions (in `lib/std/core.gcl`):
 
 ```gcl
 error("message");
@@ -23,6 +23,8 @@ warn("...");
 info("...");
 trace("...");
 ```
+
+A call of one of them, bare or qualified (`info(x)`, `core::info(x)`), is skipped when the level filters it, and its arguments are not evaluated. A project function with one of these names is an ordinary call.
 
 `println(value)`, `print(value)`, `pprint(value)` are unconditional: they always write to stdout regardless of log level.
 

@@ -1004,7 +1004,7 @@ typedef struct gc_program_op {
 The GreyCat VM bytecode instruction set. Used internally by the interpreter.
 
 <details>
-<summary>Full opcode list (131 opcodes, 0-130; <code>GC_PROGRAM_OPCODE_LAST</code> = <code>node_fits</code>)</summary>
+<summary>Full opcode list (132 opcodes, 0-131; <code>GC_PROGRAM_OPCODE_LAST</code> = <code>push_node_g</code>)</summary>
 
 **Renumbered in 9.0:** the five `push_node_time` / `push_node_list` / `push_node_index` / `push_node_geo` opcodes became one `push_node_empty` (44, operand = the node type: nodeTime, nodeList, nodeIndex, nodeSet, nodeIndexSet or nodeGeo), so every opcode after it moved down by 3.
 
@@ -1082,6 +1082,7 @@ The GreyCat VM bytecode instruction set. Used internally by the interpreter.
 | 128 | `call_met_slot` | **New (format 4, virtual calls).** `call_met` of the method at slot `high 4 bytes` of the receiver's method table, which the compiler proved holds the method named `low 4 bytes` in every type the receiver can have; arguments are checked |
 | 129 | `call_met_slot_u` | `call_met_slot`, arguments already checked |
 | 130 | `node_fits` | The node collection on top fits the node type the operand names, strictly (one built by generic code fits a declared `any` only). Before a for-in whose key or element the compiler proved from the collection's type |
+| 131 | `push_node_g` | **New (upstream `270b34068`).** `push_node` or `push_node_empty` of the type the fn's generic literal names: operand bit 0 (`GC_PROGRAM_PUSH_NODE_G_VALUE`) set = a `node<T> { v }` taking the value on top, clear = an empty node collection; higher bits index the function's generic literals |
 
 </details>
 
@@ -1134,13 +1135,14 @@ Maps to the binary operator opcodes. Values 0-18 covering: `not`, `uminus`, `unr
 | `gc_sdk void gc_program__compute_layout(gc_program_t *prog, u32_t from_type)` | **New in 9.0.** `compute_layout` for every type id `>= from_type`. |
 | `gc_program_type__get_field(type, field_offset)` | Get a field descriptor by offset. |
 | `gc_program_type__get_field_by_key(type, key)` | Get a field descriptor by symbol key. |
-| `gc_program_type__get_g1_type_id(type)` / `gc_program_type__get_g2_type_id(type)` | Get generic type parameter IDs. |
-| `gc_program_type__get_g1_type_desc(type)` / `gc_program_type__get_g2_type_desc(type)` | Get generic type parameter descriptors. |
-| `gc_program_type__get_generic_id(type)` | Get the generic type ID. |
+| `gc_program_type__get_g1_type_id(type)` / `gc_program_type__get_g2_type_id(type)` | Generic arguments of a specialization as type ids (`Array<int>`: g1 is `int`; `Map<K, V>`: g1 and g2). `0` on a type that is not a specialization — **a generic definition such as a bare `Array` included** — and for the argument a single-parameter generic lacks. Always read g1/g2 through these: on a generic definition the raw fields hold the symbol of its parameter. |
+| `gc_program_type__get_g1_type_desc(type)` / `gc_program_type__get_g2_type_desc(type)` | Same, as type descriptors carrying nullability. |
+| `gc_program_type__get_generic_id(type)` | Id of the generic a specialization was built from (`Array` for `Array<int>`); `0` for any other type. |
 | `gc_program_type__configure(prog, type_id, header_bytes, native_finalize)` | Configure native type (header size and destructor). |
 | `gc_program_type__abi_type_id(prog, type_id)` | Get the ABI type ID for a program type. |
 | `gc_program__is_type(prog, source_type_id, target_type_id)` | Return `true` if `source_type_id` is (or is a monomorphized form of) `target_type_id`. |
 | `gc_sdk bool gc_program_type__inherits(const gc_program_t *prog, const gc_program_type_t *type, u32_t target_type_id)` | **New in 8.4.** `true` if `type` inherits `target_type_id` at any depth of its flattened chain. `extends Box<int>` records the monomorphized parent, so a bare generic `target_type_id` (`Box`) is matched through the specialization, as `gc_program__is_type` does. |
+| `gc_sdk bool gc_program_type__fits(const gc_program_t *prog, const gc_program_type_t *type, u32_t expected_type_id)` | **New (upstream `270b34068`).** Whether a value of `type` is accepted where `expected_type_id` is declared: `type` or one of its ancestors is `expected_type_id`, a specialization of the bare generic `expected_type_id`, or a specialization of the same generic whose every argument fits (`gc_type_desc__generic_arg_fits`). |
 | `static inline u32_t gc_program_type__super_past_slots(const gc_program_t *prog, const gc_program_type_t *type)` | **New (upstream `6070615de`).** The first ancestor of `type` that `super_types` has no slot for, `0` when the whole chain fits: an is-a check scans the slots, then walks `super_type` from here. Inheritance chains may now be of any depth — don't assume `super_types` is the complete chain. |
 
 #### Function Introspection
@@ -1153,7 +1155,8 @@ Maps to the binary operator opcodes. Values 0-18 covering: `not`, `uminus`, `unr
 | `gc_program_function__function_name_off(prog, fn_off)` | Get the function name offset. |
 | `gc_program_function__return_type_desc(prog, fn_off)` | Get the return type descriptor. |
 | `gc_program_function__get_param_by_off(fn, offset, out)` | Get parameter info by index. |
-| `gc_sdk bool gc_program_function__trusted_return(const gc_program_t *prog, const gc_program_function_t *fn)` | **New (upstream `9bafd68ea`).** Whether the result of native `fn` may be taken to be of its declared return type (the compiler proves argument types from it; debug builds check it on every return). Not for a generic function, a generic or specialized return type, nor — on a generic or specialized type — a return type other than a primitive or `String` (`T` is erased to `any`). |
+| `gc_sdk bool gc_program_function__declared_return(const gc_program_t *prog, const gc_program_function_t *fn)` | **New (upstream `270b34068`).** Whether a call of `fn` returns a value of its declared return type, which debug builds check on every return of a native. Not for a generic function, nor, on a generic type, a return type other than a primitive or `String`. A method of a specialization is its copy bound to the specialization's arguments. |
+| `gc_sdk bool gc_program_function__trusted_return(const gc_program_t *prog, const gc_program_function_t *fn)` | **New (upstream `9bafd68ea`; narrowed `270b34068`).** Whether the result of `fn` may be taken to be of its declared return type by the compiler's fit rule, which proves argument types from it (the debug-build return check is now `gc_program_function__declared_return`). Not for a generic function, a return type that is generic or a specialization (the fit rule does not compare them), nor — on a generic or specialized type — a return type other than a primitive or `String` (`T` is erased to `any`). |
 
 #### Enum Entries & Fixed-Value Enum Maps (new in 9.0)
 
@@ -1193,7 +1196,7 @@ The compiled program has a specified binary format (`core/doc/gcp-format.md`). M
 | `gc_sdk void gc_program__set_http_flags(gc_program_t *prog, u32_t from_fn)` | Set `takes_http_request` / `returns_http_response` from signatures for functions `>= from_fn` (call once the types exist when building a program yourself). |
 | `gc_sdk bool gc_program_opcode__has_data(gc_program_opcode_t op)` | Whether `op` is followed by a data op slot. |
 | `gc_sdk void gc_program__pair_ops(gc_program_t *prog)` | **New (upstream `9bafd68ea`).** Writes the pair forms over the ops in memory: a `load_lvar` or `store_lvar` followed by a `load_lvar` of the same body becomes `load_lvar_load` / `store_lvar_load`, operand kept. The second op stays a `load_lvar` (a jump landing on it runs it alone) and is never itself the first of a pair; idempotent. Same behaviour, one dispatch less per pair. |
-| `gc_sdk const gc_program_opcode_rule_t *gc_program_opcode__rule(gc_program_opcode_t op)` | Row of `op` in the program-check opcode table (`pops`, `pushes`, `reads`, `pops_extra`, `operand`, `data`, `flow` — enums `gc_program_check_pops_t` / `_operand_t` / `_data_t` / `_flow_t`); nullptr for a non-opcode. Upstream `9bafd68ea` added `gc_program_check_pops_elements = 7`, `gc_program_check_data_method = 9` / `_field_local = 10` / `_method_ref = 11`, and `gc_program_check_operand_local_paired = 20` — which **renumbered `gc_program_check_operand_empty_node_type` 20 → 21**. |
+| `gc_sdk const gc_program_opcode_rule_t *gc_program_opcode__rule(gc_program_opcode_t op)` | Row of `op` in the program-check opcode table (`pops`, `pushes`, `reads`, `pops_extra`, `operand`, `data`, `flow` — enums `gc_program_check_pops_t` / `_operand_t` / `_data_t` / `_flow_t`); nullptr for a non-opcode. Upstream `9bafd68ea` added `gc_program_check_pops_elements = 7`, `gc_program_check_data_method = 9` / `_field_local = 10` / `_method_ref = 11`, and `gc_program_check_operand_local_paired = 20` — which **renumbered `gc_program_check_operand_empty_node_type` 20 → 21**. Upstream `270b34068` appended `gc_program_check_pops_low_bit = 8` and `gc_program_check_operand_generic_node = 22`. |
 | `gc_sdk bool gc_program__check(const gc_program_t *prog, gc_buffer_t *err)` | Verify the bytecode of every function (jumps, stack depths, locals, operand ids, try/for-in scopes, module vars, `$args` of exposed fns); no type checking. `false` with `<module>::<function> op <index>: <rule>` in `err`. |
 | `static inline gc_object_type_load_t *gc_program__abi_type_loader(const gc_program_t *prog, const u32_t abi_type)` | Loader for an ABI type id read from a block; nullptr when it maps to no program type (damaged id, removed type). |
 
@@ -1212,7 +1215,8 @@ The compiled program has a specified binary format (`core/doc/gcp-format.md`). M
 | `gc_type_desc__is_nullable(type_d)` | Check if a type descriptor marks the type as nullable. |
 | `gc_type_desc__to_type_id(type_d)` | Extract the type ID from a type descriptor. |
 | `gc_type_desc__to_type_desc(type_id, is_nullable)` | Build a type descriptor from a type ID and nullable flag. |
-| `static inline bool gc_type_desc__generic_arg_fits(const gc_program_t *prog, const u32_t expected, const u32_t actual)` | **New in 8.4.** Whether generic argument descriptor `actual` is accepted where `expected` is declared (both specializations of one generic): `any?` accepts anything, `any` anything non-nullable, any other argument must match exactly, nullability included. The one rule of parameter checks and field stores. |
+| `static inline bool gc_type_desc__generic_arg_fits(const gc_program_t *prog, const u32_t expected, const u32_t actual)` | **New in 8.4; covariant since upstream `270b34068` (behaviour change).** Whether generic argument descriptor `actual` is accepted where `expected` is declared (both specializations of one generic). A generic is covariant in its arguments: `any?` accepts anything, `any` anything non-nullable, any other argument accepts itself, a type that fits it (`gc_program_type__fits`) and, when nullable, their non-nullable forms. `Array<Sub>` fits `Array<Base>` and `Array<Sub?>`, never the reverse; a write through the wider type is checked against the arguments of the value's own type. The argument a single-parameter generic lacks is `0` on both sides and matches itself. Recursive (an argument may be generic too). The one rule of parameter checks and field stores. Was exact match before. |
+| `gc_sdk bool gc_type_desc__generic_arg_is_subtype(const gc_program_t *prog, u32_t expected, u32_t actual)` | **New (upstream `270b34068`).** `gc_type_desc__generic_arg_fits` for two arguments that differ, `expected` not being `any`: whether a value of the type `actual` is one of the type `expected`. |
 
 #### Format Pragma Extraction
 
@@ -1280,8 +1284,9 @@ typedef struct gc_program_type_field_format {
 | `GC_PROGRAM_INHERITANCE_MAX_DEPTH` | 8 | Ancestors a type holds in `super_types`, nearest first — **not a depth limit** (was `4`, and a limit, before upstream `6070615de`): an is-a check scans these slots, then walks `super_type` from `gc_program_type__super_past_slots` for a deeper chain. Changes `sizeof(gc_program_type_t)` and every field offset after `super_types` — rebuild plugins. |
 | `GC_PROGRAM_TEMPLATE_MAX_NESTED` | 4 | Maximum nested generic type depth |
 | `GC_PROGRAM_FORMAT_VERSION` | `4u` | **New (upstream `9bafd68ea`).** Format version of the `.gcp` file `gc_program__save` writes (`core/doc/gcp-format.md`). |
-| `GC_PROGRAM_FORMAT_VERSION_MIN` | `2u` | **New.** Oldest format version `gc_program__load` reads. Version 2 is version 3 without the opcodes after `push_obj_g`; version 3 is version 4 without `call_met_slot`, `call_met_slot_u` and `node_fits`, its `unref` operands and the payload types of its `unref_ofield` 0. |
-| `GC_PROGRAM_OPCODE_LAST` | `gc_program_opcode_node_fits` (130) | **New.** The last opcode, for tables indexed by opcode. |
+| `GC_PROGRAM_FORMAT_VERSION_MIN` | `2u` | **New.** Oldest format version `gc_program__load` reads. Version 2 is version 3 without the opcodes after `push_obj_g`; version 3 is version 4 without `call_met_slot`, `call_met_slot_u`, `node_fits` and `push_node_g`, its `unref` operands and the payload types of its `unref_ofield` 0. |
+| `GC_PROGRAM_OPCODE_LAST` | `gc_program_opcode_push_node_g` (131) | The last opcode, for tables indexed by opcode (was `node_fits` (130) before upstream `270b34068`). |
+| `GC_PROGRAM_PUSH_NODE_G_VALUE` | `1u` | **New (upstream `270b34068`).** Bit 0 of the `push_node_g` operand, whose higher bits index the function's generic literals: set, the literal is a `node<T> { v }` taking the value on top; clear, an empty node collection. |
 | `GC_PROGRAM_PUSH_ARR_GUESSED` | `0x80000000u` | **New.** Bit 31 of the `push_arr` operand (low 31 bits count the elements): the C compiler guessed the element type of the `[...]` literal, so an element that does not fit makes the Array untyped instead of raising. |
 
 ### Usage Examples

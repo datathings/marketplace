@@ -1202,13 +1202,13 @@ println("${url.protocol} ${url.host} ${url.port} ${url.path}");
 ### Email
 
 #### Email & Smtp
-There is **no** `attachments` field on `Email` in 8.0.
+There is **no** `attachments` field on `Email`. **Breaking (9.0):** `body`/`body_is_html` were replaced by `text: String?` and `html: String?`; set one or both (`Smtp::send` throws with neither). With both, the mail is `multipart/alternative` (text first) — prefer sending both, as some servers drop HTML-only mail. `from`/`to` accept `a@b.c` or `Name <a@b.c>`.
 ```gcl
 type Email {
   from: String;
   subject: String;
-  body: String;
-  body_is_html: bool;
+  text: String?;
+  html: String?;
   to: Array<String>;
   cc: Array<String>?;
   bcc: Array<String>?;
@@ -1236,8 +1236,8 @@ smtp.send(Email {
   from: "sender@example.com",
   to: ["recipient@example.com"],
   subject: "Monthly Report",
-  body: "<h1>Report</h1>",
-  body_is_html: true
+  text: "Report",
+  html: "<h1>Report</h1>"
 });
 ```
 

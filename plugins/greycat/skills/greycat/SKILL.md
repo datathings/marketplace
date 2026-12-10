@@ -24,12 +24,12 @@ This file covers the 80% you need across language _and_ tooling. Drill into a re
 **Language:**
 
 - **[reference/syntax.md](reference/syntax.md)** — Complete grammar reference: every statement, every expression form, operator precedence, literals (string substitution, time `'…'`, typed-suffix numbers).
-- **[reference/types.md](reference/types.md)** — Type system in depth: nullability, narrowing, generic invariance, casting, inheritance, `is`/`as`.
+- **[reference/types.md](reference/types.md)** — Type system in depth: nullability, narrowing, generic covariance, casting, inheritance, `is`/`as`.
 - **[reference/stdlib.md](reference/stdlib.md)** — Built-in types by category (collections, time/duration/geo, IO, Url, S3, Crypto). Method signatures.
 - **[reference/nodes.md](reference/nodes.md)** — The graph-persisted node types: `node`, `nodeTime`, `nodeList`, `nodeIndex`, `nodeSet`, `nodeIndexSet`, `nodeTimeSet`, `nodeGeo`, `nodeGeoSet`. Reads by key, time, position or point, loops and writes inside them, the set kinds' pairs and spill, how concurrent tasks merge each one, and `sample` / `info`.
 - **[reference/tensors.md](reference/tensors.md)** — `Tensor` (numeric arrays: shape, elements, fill/append/slice/reshape, sums, complex parts), `TensorDistance` (`l2sq`, `euclidean`, `cosine`, hyperbolic) and `VectorIndex` (approximate nearest-vector search stored in the graph).
 - **[reference/annotations.md](reference/annotations.md)** — Every annotation (`@expose`, `@permission`, `@reserved`, `@volatile`, `@format`, `@precision`, `@test`, `@tag`) and every modifier (`private`, `static`, `abstract`, `native`). Doc-comment tags like `@param`.
-- **[reference/idioms.md](reference/idioms.md)** — Idiomatic patterns and common pitfalls (no ternary, no `void`, no `::new()`, `function` slot semantics, `private` semantics, generic invariance).
+- **[reference/idioms.md](reference/idioms.md)** — Idiomatic patterns and common pitfalls (no ternary, no `void`, no `::new()`, `function` slot semantics, `private` semantics, generic covariance).
 
 **Tooling / project / runtime:**
 
@@ -266,6 +266,7 @@ MathConstants::pi;         // module-qualified static (defined in std/core)
 obj?.field               // null if obj is null, else obj.field
 n?->field                // null if n is null, else n->field
 arr?[i]                  // null if arr is null, else arr[i]
+obj?.field = v           // assigns, nothing if obj is null (v not evaluated)
 ```
 
 ## Statements
@@ -304,24 +305,27 @@ There is **no ternary (`?:`)**, **no `switch`/`match`**, and **no `void` keyword
 ```
 Precedence (high to low):
   postfix:  . -> :: () []  ++  --  !!         // member, call, offset, increment
-  ??                                          // nullish coalescing (binds tighter than prefix)
-  prefix:   -  !  *  ++  --                   // negation, deref, increment
   ^                                           // power (right-associative)
+  prefix:   -  !  *  ++  --                   // negation, deref, increment
+  as                                          // cast
   * / %
   + -
+  ??                                          // nullish coalescing
+  is                                          // type test
   < <= > >=
   == !=
-  is  as                                      // type test / cast
   &&
   ||
-  =  ?=                                       // assignment (?= means "assign if null")
+  =  ?=                                       // assignment statement (?= means "assign if null")
 ```
 
 Notes:
 
-- `??` binds tighter than `^` — `count ?? 0 > 0` parses as `(count ?? 0) > 0`.
-- `??` also binds tighter than prefix operators - `-a ?? b` parses as `-(a ?? b)`.
+- `as` binds tighter than arithmetic, so `a as float / b as float` casts each operand.
+- `??` binds looser than arithmetic and tighter than comparisons: `x ?? d + v` is `x ?? (d + v)` and `count ?? 0 > 0` is `(count ?? 0) > 0`.
 - `^` is right-associative - `2 ^ 3 ^ 2` is `2 ^ 9`.
+- These need parentheses and are compile errors without them: `-a ^ b` (write `-(a ^ b)` or `(-a) ^ b`), `-a ?? b` (a prefix result is never null, write `-(a ?? b)`), `!a is T` (write `!(a is T)`), and chained comparisons such as `a < b < c`.
+- Assignment is a statement, never an expression: `f(x = 1)` and `a = b = c` do not compile.
 - `is T` and `as T` take a **type**, not an expression. `is` narrows on the then-branch.
 - `?=` is "assign only if LHS is null".
 - `++` / `--` exist in both prefix and postfix forms.
@@ -370,8 +374,6 @@ type Cache {}
 @format(DurationUnit::milliseconds) // serialization hint (ms instead of µs)
 ttl: duration?;
 ```
-
-`@deref` and `@iterable` also exist as type-shape annotations, but they are tooling hints on the stdlib node tags only — adding them to a user type does NOT opt the type into `->` or `for-in`.
 
 Module pragmas (must terminate with `;`; `@include` **must appear in `project.gcl`**, the others may sit in any module):
 
@@ -487,7 +489,7 @@ The most-bitten gotchas (full list in [reference/idioms.md](reference/idioms.md)
 2. **No `void` keyword.** Omit the `: T` return-type clause.
 3. **No `::new()`.** Always `Type {}` or `Type<G> {}`. Unless an explicit `Type { static fn new(): Type { /*...*/ } }` exists.
 4. **`function` parameters are opaque.** Lambdas and static fn references carry their signature in source position (`var f = fn(a: int): int {...}` → `f: fn(int): int`), but once a value flows into a `function`-typed slot the signature is gone and calls through it are runtime-checked. Instance methods (`obj.method`, non-static `Foo::method`) are NOT first-class values; the workaround is a lambda that takes the receiver as a parameter (`fn (r: Foo) { r.method(); }`), since lambdas don't capture enclosing locals or `this`.
-5. **Generics are invariantly typed.** `Array<int?>` is not assignable to `Array<int>`. Same for `Map`, `nodeIndex`, etc.
+5. **Generics are covariant, and writes are checked at runtime.** `Array<Sub>` is assignable to `Array<Base>` and `Array<int>` to `Array<int?>`, never the reverse. The value keeps its own arguments: adding an `Other` or a `null` through the wider type throws.
 6. **`->` is reserved for `node` and `nodeTime`.** Only `node<T>` and `nodeTime<T>` support `->`; on `nodeList`, `nodeIndex`, `nodeSet`, `nodeIndexSet`, `nodeTimeSet`, `nodeGeo` and `nodeGeoSet` it throws at runtime. User types cannot opt in — use `.` instead.
 7. **`private` ≠ "hidden."** A `private type` is still visible across modules via its fully-qualified name; only bare-name lookup is blocked. A `private attr` is read-public, write-private. Never gate same-module access on `private`.
 8. **No imports.** Visibility comes from the project graph (`@library` / `@include`), not from `import`/`use` statements.

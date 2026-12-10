@@ -45,7 +45,8 @@ ys.range_equals(0, 4, null);        // all five elements equal null?
 is always false and `!= null` always true. Lint reports such a comparison as `decidable-condition` only when it is
 the condition of an `if` or a loop. Elsewhere, as in `return xs.index_of(v) != null;`, it passes lint.
 
-`xs[i] = v`, `set`, `add` and every other store into an `Array<T>` raise `wrong type found for parameter value type U
+`xs[i] = v`, `set`, `add` and every other store into an `Array<T>` fail to compile when `v` is proven of a type that
+does not fit `T` ([types.md](types.md#typed-slots)), and otherwise raise `wrong type found for parameter value type U
 found while T expected` when `v` is not of type `T`, also when the Array is reached through `any`. An `int` is not a
 `float`: store `2.0`, or `n as float`, into an `Array<float>`. An `Array<T> {...}` literal checks its elements the same
 way, and a `Map<K, V> {...}` its keys and values, except that an `int` literal in an `Array<float>` or `Map<K, float>`
@@ -190,8 +191,8 @@ time::now()                        // wall-clock time
 time::current()                    // contextual time (defaults to time::max outside any `at (t) { }` block)
 time::min   time::max
 time::new(epoch, DurationUnit::milliseconds)
-time::parse("2025-05-22", "%Y-%m-%d")
-time::parse("2025-05-22T16:47:42+02:00", null)   // null format: ISO 8601; nothing may follow the text but whitespace
+time::parse("2025-05-22", "%Y-%m-%d")           // the format matches the whole text: "2025-05-22 10:00" throws
+time::parse("2025-05-22T16:47:42+02:00", null)   // null format: ISO 8601; with or without a format, only whitespace may follow
 time::isLeap(2024)
 time::totalDaysInYear(2024)
 time::totalDaysInMonth(2, 2024)
@@ -382,7 +383,7 @@ while (reader.can_read()) {
 ### Csv
 
 ```gcl
-Csv::analyze(["data.csv"], null);      // infer CsvStatistics
+Csv::analyze(["data.csv"], null);      // infer CsvStatistics; a date format counts for a value it reads whole
 Csv::generate(stats);                  // generate types matching stats
 Csv::sample(reader, 1000);             // read into a Table
 ```
@@ -464,6 +465,21 @@ spawn(Job { function: f, task_class: TaskClass::large });   // also on each awai
 `Smtp` for sending email (with `Email`, `SmtpMode`, `SmtpAuth`). A sender or recipient is a bare address or
 `Name <a@b.c>`: the headers carry it as written, the SMTP envelope the address alone. A refused send throws with
 the server's reply, such as `(reply=550 5.7.1 ...)`.
+
+An `Email` carries a plain text body (`text`), an HTML body (`html`) or both. With both, the mail is a
+`multipart/alternative` whose reader shows the HTML when it can, which is the form to prefer: some servers drop a
+mail whose only body is HTML. `send` throws when both are null. Every mail gets a `Message-ID` on the sender's
+domain, and the lines of a body go out ending with CRLF whatever line ends the `String` holds.
+
+```gcl
+smtp.send(Email {
+    from: "Sender <sender@example.com>",
+    to: ["recipient@example.com"],
+    subject: "Report",
+    text: "Hello",
+    html: "<h1>Hello</h1>",
+});
+```
 
 See `lib/std/io.gcl` for full signatures.
 
@@ -615,6 +631,7 @@ type::of(value);                   // type
 type::all();                       // every type in the program
 type::enum_by_offset(Color, 0);
 type::enum_by_name(Color, "red");
+type::enum_values(Color);          // Array<Color>
 type::enum_name(some_value);       // "red"
 type::enum_offset(some_value);     // 0
 ```

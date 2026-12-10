@@ -10,7 +10,7 @@ The patterns that keep GreyCat code correct, and the mistakes that an agent fami
 - Working with nullability
 - Iterating collections and nodes
 - Calling a `function`-typed value
-- Generic invariance — when assignments don't compose
+- Generic covariance — a write can throw
 - Casting safely with `is` then `as`
 - HTTP / `@expose` patterns
 - Time-series patterns
@@ -155,15 +155,15 @@ Fine for a local variable, or for an attribute that no concurrent task writes. O
 
 ### Null in collections
 
-`Array<int>` cannot contain null; `Array<int?>` can. They are unrelated types — `Array<int>` does **not** flow into `Array<int?>` (generic invariance).
+`Array<int>` cannot contain null; `Array<int?>` can. An `Array<int>` flows into an `Array<int?>` slot and stays an `Array<int>`, so writing `null` through that slot throws.
 
 ```gcl
 var ints: Array<int> = [1, 2, 3];
-var maybe_ints: Array<int?>;
-maybe_ints = ints;                // ERROR — invariance
+var maybe_ints: Array<int?> = ints; // OK
+maybe_ints.add(null);               // throws: `ints` cannot contain null
 ```
 
-If you need a "possibly-null" collection, declare it `Array<T?>` upfront.
+If you need a "possibly-null" collection, build it as `Array<T?> {}` upfront.
 
 ## Iterating collections and nodes
 
@@ -214,30 +214,25 @@ g(3.14);                                    // accepted; runtime-checked
 
 Annotating a local as `: function` is legal (Lambda → function is assignable) but discards the static checks you'd otherwise get — drop the annotation when you want the signature preserved.
 
-## Generic invariance — when assignments don't compose
+## Generic covariance — a write can throw
 
-`Foo<X>` is assignable to `Foo<Y>` only when `X` is the same type as `Y`, **with one exception**: `any` is the universal top, so `Foo<T>` flows into `Foo<any>`. Other width-changing substitutions are forbidden:
+`Foo<X>` is assignable to `Foo<Y>` when `X` is assignable to `Y` ([types.md](types.md#covariance)). The value keeps its own arguments, so a write the declared type allows can throw at runtime:
 
 ```gcl
-var ints: Array<int> = [1, 2];
+fn fill(xs: Array<int?>) {
+    xs.add(null);
+}
 
-var anys: Array<any> = ints;       // OK — `any` is the invariance exception
-var nulls: Array<int?> = ints;     // ERROR — `int?` is not `any`; invariance applies
-
-fn take(xs: Array<int?>) {}
-take(ints);                        // ERROR
-take([1, 2, 3]);                   // ERROR — literal infers as Array<int>, not Array<int?>
+fn main() {
+    fill([1, 2, 3]); // OK: a literal takes the type of the slot it fills, Array<int?>
+    var ints = [1, 2, 3];
+    fill(ints);      // compiles, throws in `add`: `ints` is an Array<int>
+}
 ```
 
-Raw-form node tags (`nodeTime` without `<T>`) are sugar for `nodeTime<any?>`: a `nodeTime<float>` flows into a `nodeTime` slot, but `Array<nodeTime<float>>` does not flow into `Array<nodeTime>`.
+A function that writes into a generic parameter documents the argument type it needs, and its caller builds the container with that type (`Array<int?> { 1, 2, 3 }`).
 
-If you need to call a function that takes `Array<int?>` and you have `Array<int>`, you must either:
-
-- Annotate the literal at construction site (`var xs = Array<int?> { 1, 2, 3 };`), or
-- Copy element-by-element through a fresh `Array<int?>`, or
-- Refactor the function signature.
-
-Casting (`ints as Array<int?>`) does **not** convert the underlying container: an `Array<int>` is not an `Array<int?>`, so the cast throws.
+A cast (`ints as Array<int?>`) passes and changes nothing: the value is still an `Array<int>`. To get a container that takes `null`, copy the elements into a fresh `Array<int?>`.
 
 ## Casting safely with `is` then `as`
 

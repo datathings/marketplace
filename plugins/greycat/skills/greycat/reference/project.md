@@ -23,7 +23,7 @@ Every GreyCat project has a single entrypoint named `project.gcl` at the project
 @include("models");
 ```
 
-The runtime / lang starts loading from the entrypoint. It parses the file, walks every `@library` / `@include` pragma, and loads each module in the closure, following the `@library` pragmas it finds in those modules in turn. A module reached twice is an error (`already declared module`), so `@include` roots must not overlap.
+The runtime / lang starts loading from the entrypoint. It parses the file, walks every `@library` / `@include` pragma, and loads each module in the closure, following the `@library` pragmas it finds in those modules in turn. A module reached twice is a resolution error (module `<name>` is already declared), so `@include` roots must not overlap.
 
 **Never flat-walk a directory for `.gcl` files.** If a file is not reachable from the entrypoint's pragma closure, it is not part of the project. The CLI and LSP both refuse to analyze unreachable files (the LSP reports them as `orphan-module` advisories).
 
@@ -34,7 +34,7 @@ Declares a dependency on a library named `name` at version `version`. Resolution
 1. Look for `<project>/lib/<name>/` and use it if present.
 2. For `name == "std"` only: fall back to the `lib/std/` of the install the `greycat` binary runs from, beside its `bin/` (`~/.greycat/lib/std/` for the default install). Without either, compiling fails with `unresolved module`, which `greycat install` passes over to fetch std.
 
-A library directory has no entrypoint: every `.gcl` file under `<project>/lib/<name>/` is loaded recursively. A library must therefore not contain a `project.gcl` of its own — it would collide with the consuming project's entrypoint module (`already declared module`). Library modules may carry their own `@library` pragmas, so transitive dependencies resolve and the closure stays whole-graph.
+A library directory has no entrypoint: every `.gcl` file under `<project>/lib/<name>/` is loaded recursively. A library must therefore not contain a `project.gcl` of its own — it would collide with the consuming project's entrypoint module (module `project` is already declared). Library modules may carry their own `@library` pragmas, so transitive dependencies resolve and the closure stays whole-graph.
 
 The version string is recorded but not used for resolution-time conflict detection — the loader trusts whatever lives at the resolved path. Mismatches surface as lang errors at use sites (missing types, signature drift).
 
@@ -62,7 +62,7 @@ Declares that every `.gcl` file under `<project>/<path>/` (recursively) is part 
 @include("models/user");         // loads everything under <project>/models/user/
 ```
 
-Multiple `@include` pragmas stack additively; their roots must not overlap, since loading a module twice is an error. The argument is a directory path relative to the entrypoint, and `@include` is rejected outside the entrypoint.
+Multiple `@include` pragmas stack additively; their roots must not overlap, since loading a module twice is an error. The argument is a directory path relative to the entrypoint, and `@include` is rejected outside the entrypoint. A folder may be named like a library: `@include("std")` loads `<project>/std/`, whose modules belong to the project, not to the std library.
 
 ## Cross-module visibility
 

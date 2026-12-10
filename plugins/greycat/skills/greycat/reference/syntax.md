@@ -111,7 +111,7 @@ modifiers type Name<G1, G2> extends Parent<G> {
     @annotations
     modifiers attr_name: T;
     @annotations
-    static attr_name: T = init_expr;           // only static attrs may have an initializer
+    static attr_name: T = literal;             // only static attrs may have an initializer: a scalar literal or an enum entry
     "string-named-attr": T;                    // attr name can be a string literal
 
     @annotations
@@ -237,7 +237,8 @@ a is T                                          // type test (returns bool, narr
 a as T                                          // cast
 a = b                                           // assignment
 a ?= b                                          // assign only if a is null
-a?.f ?= b                                       // assign a.f if null, nothing if a is null; `a?.f = b` is an error
+a?.f = b                                        // assign a.f, nothing if a is null (b not evaluated)
+a?.f ?= b                                       // assign a.f if null, nothing if a is null
 ```
 
 ## Operator precedence
@@ -246,24 +247,29 @@ Highest binds tightest. All binary operators are left-associative unless noted.
 
 | Prec | Operator                           | Notes                                               |
 | ---- | ---------------------------------- | --------------------------------------------------- |
-| 13   | `. -> :: () [] ++ -- !!` (postfix) | Member, call, index, increment, force-non-null      |
-| 12   | `??`                               | Nullish coalesce; `-a ?? b` is `-(a ?? b)`          |
-| 11   | `- ! * ++ --` (prefix)             | Unary                                               |
-| 10   | `^`                                | Power, right-associative                            |
-| 9    | `* / %`                            |                                                     |
-| 8    | `+ -`                              |                                                     |
-| 7    | `< <= > >=`                        |                                                     |
-| 6    | `== !=`                            |                                                     |
-| 5    | `as` `is`                          | Type cast / test (RHS is a type, not an expression) |
+| 14   | `. -> :: () [] ++ -- !!` (postfix) | Member, call, index, increment, force-non-null      |
+| 13   | `^`                                | Power, right-associative                            |
+| 12   | `- ! * ++ --` (prefix)             | Unary                                               |
+| 11   | `as`                               | Cast (RHS is a type, not an expression)             |
+| 10   | `* / %`                            |                                                     |
+| 9    | `+ -`                              |                                                     |
+| 8    | `??`                               | Nullish coalesce                                    |
+| 7    | `is`                               | Type test (RHS is a type, not an expression)        |
+| 6    | `< <= > >=`                        | Do not chain                                        |
+| 5    | `== !=`                            | Do not chain                                        |
 | 4    | `&&`                               | Logical AND                                         |
 | 3    | `\|\|`                             | Logical OR                                          |
-| 2    | `=` `?=`                           | Assignment (right-associative semantics)            |
+| 2    | `=` `?=`                           | Assignment, a statement only                        |
 | 1    | `..`                               | Range (in `arr[a..b]` slice contexts)               |
+
+The table follows Kotlin for `as`, `??` and `is`, and Python for `^`.
 
 Gotchas:
 
-- `??` binds tighter than `^`. `count ?? 0 > 0` parses as `(count ?? 0) > 0`.
+- `a as float / b as float` casts each operand. `x ?? d + v` is `x ?? (d + v)`, and `count ?? 0 > 0` is `(count ?? 0) > 0`.
 - `-o.b` parses as `-(o.b)` (postfix `.` binds tighter than prefix `-`).
+- A mix a reader can take either way is a compile error until parenthesized: `-a ^ b`, `-a ?? b` (a prefix result is never null), `!a is T`, and chained comparisons (`a < b < c`, `a == b == c`).
+- Assignment is not an expression, so `f(x = 1)`, `if (x = 1)` and `a = b = c` do not compile.
 - Prefix operators stack, so `***n` dereferences three times and `!!b` negates twice. Write `- -x` with a space to negate twice, since `--x` is a decrement.
 - `o.x * o.y` parses correctly as `(o.x) * (o.y)`.
 

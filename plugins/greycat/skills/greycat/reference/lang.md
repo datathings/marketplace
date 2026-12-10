@@ -16,9 +16,11 @@ server), `doc` (API reference). Where `greycat build` answers "does this program
 catching unused locals, redundant null-checks, unreachable branches, and dozens of other shape issues.
 
 They are served by the `lang` library, which `greycat` loads from `<cwd>/lib/lang/` first, then
-`~/.greycat/lib/lang/`. A global GreyCat install ships it; a project pins its own with
+`$GREYCAT_HOME/lib/lang/` (`~/.greycat/lib/lang/` when `GREYCAT_HOME` is unset). A global GreyCat install ships it; a project pins its own with
 `@library("lang", "<version>");` in `project.gcl` followed by `greycat install`. When neither location has
-it, these commands exit `127` with `greycat: language tools not found`.
+it, these commands exit `127` with `greycat: language tools not found`. A `lang` that is not the one of this
+`greycat` (GreyCat 8's, or one writing a program format it does not read) is refused with exit `126`, see
+[cli.md](cli.md#greycat-lint--greycat-fmt--greycat-lsp--greycat-doc).
 
 ## When to reach for it
 
@@ -85,7 +87,8 @@ Run `greycat lint --list-rules` for the live set. Rules to know:
 - **`arrow-on-non-deref`** - `->` on a receiver other than `node` / `nodeTime`. The single most common drift from "I wrote
   TypeScript". See [idioms.md](idioms.md) section on member access.
 - **`possibly-null`** - `.` / `->` / `[...]` on a possibly-null receiver. Narrow with `if (x != null) ...`,
-  force with `!!`, or coalesce with `??`.
+  force with `!!`, or coalesce with `??`. On a member checked before a call (`if (s.user != null) { f(); s.user.size(); }`),
+  read it into a local first: see [types.md](types.md#a-call-ends-the-narrows-on-fields).
 - **`nullable-operand`** - a possibly-null operand on an arithmetic, relational, or logical operator. The
   runtime throws on a `null` operand. Equality (`==` / `!=`) is exempt.
 - **`redundant-nullable-access`** / **`redundant-non-null-assertion`** / **`redundant-coalesce`** - `?.`, `!!`,

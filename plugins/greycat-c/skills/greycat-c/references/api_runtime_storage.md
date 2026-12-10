@@ -14,6 +14,7 @@ _Part of the GreyCat C SDK reference (each file is linked from the skill's SKILL
 - [gc/io.h — File I/O](#gcio-h)
 - [gc/stream.h — Streams (io::Stream C API)](#gcstream-h)
 - [gc/node.h — Node Resolution](#gcnode-h)
+- [gc/column.h — Column Codecs (columnar storage)](#gccolumn-h)
 
 ---
 
@@ -1254,3 +1255,62 @@ gc_machine__set_result(ctx, value, value_type);
 
 
 ---
+
+<a id="gccolumn-h"></a>
+## gc/column.h — Column Codecs (columnar storage)
+
+**New header (upstream `270b34068`), not included by `greycat.h`** — `#include "gc/column.h"` explicitly. Since then values are **stored in columns**: the values of a node-collection block, the `node<T>` of one type (shared blocks of 128), and an `Array` or a `Table` column holding `GC_COLUMN_MIN` (16) or more values of one scalar type are written one column at a time, in pages of `GC_COLUMN_PAGE` values (layout 2). Integers use runs, runs of deltas, delta + frame of reference, or frame of reference (GCD-divided offsets when that saves bits); floats use runs, ALP, ALP-RD or the XOR (Gorilla) coder. A C program that decodes GCB payloads or slots must expect `Array` / `Table` values written as columns. None of these functions is `gc_sdk`; they are mainly for code that reads or writes the store/GCB format itself.
+
+### Constants
+
+| Constant | Value | Description |
+|----------|-------|-------------|
+| `GC_COLUMN_MAX` | `4096` | The most values of one column: a block's, or a page of an Array or a Table column. |
+| `GC_COLUMN_PAGE` | `1024` | Values of a page of an Array or a Table column: each page is a column of its own. |
+| `GC_COLUMN_MIN` | `16` | From this many values set, an Array or a Table column of a scalar type is written as columns. |
+| `GC_COLUMN_PAD` | `8` | Values a column array holds past the column itself: the decoders write whole rows of 8 values, and the encoders read them. |
+
+### Types
+
+`GC_SBI_BLOCK_MAX_MAX` is runtime-internal (not in the public headers).
+
+```c
+/// Scratch arrays of the column codecs, `GC_SBI_BLOCK_MAX_MAX + GC_COLUMN_PAD` values each.
+typedef struct {
+    u64_t *a;
+    u64_t *b;
+    u64_t *c;
+} gc_column_scratch_t;
+```
+
+### Functions
+
+| Function | Signature | Description |
+|----------|-----------|-------------|
+| `gc_column__bound` | `u64_t gc_column__bound(u32_t n)` | The most bytes `gc_column__encode_ints` or `gc_column__encode_floats` write for `n` values, slack included. |
+| `gc_column__encode_ints` | `u32_t gc_column__encode_ints(const u64_t *values, u32_t n, char *out, const gc_column_scratch_t *scratch)` | Writes the `n` (1..`GC_COLUMN_MAX`) integers of `values` to `out` with whichever integer codec fits; returns the bytes written. `values` is readable up to `n` rounded up to 8. |
+| `gc_column__decode_ints` | `bool gc_column__decode_ints(u64_t *out, u32_t n, const char *in, u64_t len, u32_t *consumed, const gc_column_scratch_t *scratch)` | Reads `n` integers written by `gc_column__encode_ints` from the `len` bytes at `in` into `out`, which holds `n + GC_COLUMN_PAD` values. `false` on a truncated or malformed column; else `*consumed` gets the bytes read. |
+| `gc_column__encode_floats` | `u32_t gc_column__encode_floats(const u64_t *values, u32_t n, char *out, const gc_column_scratch_t *scratch)` | Writes the `n` (1..`GC_COLUMN_MAX`) float bits of `values`: runs, ALP, ALP-RD or the XOR coder, the smallest (the XOR coder counted at 1.5x its size since it decodes several times slower); returns the bytes written. `values` is readable up to `n` rounded up to 8. |
+| `gc_column__decode_floats` | `bool gc_column__decode_floats(u64_t *out, u32_t n, const char *in, u64_t len, u32_t *consumed, const gc_column_scratch_t *scratch)` | Reads what `gc_column__encode_floats` wrote, as `gc_column__decode_ints` does. |
+| `gc_compressor__encode` | `u32_t gc_compressor__encode(const u64_t *values, u32_t size, char *data)` | XOR coding of 64-bit values (Gorilla); returns the bytes written. |
+| `gc_compressor__decode` | `bool gc_compressor__decode(u64_t *values, u32_t size, const char *data, u64_t data_len, u32_t *consumed)` | Decode `size` values from the bitstream at `data` (at most `data_len` readable bytes). `false` on a truncated or malformed stream; on success `*consumed` gets the bytes read. `values` must have room for `size` entries — the count is the caller's to validate. |
+| `gc_column__bits_set` | `u32_t gc_column__bits_set(const u8_t *bitset, u64_t n)` | Number of bits set among the first `n` bits of `bitset`, lowest bit of each byte first. |
+| `gc_column__slot_type_fits` | `bool gc_column__slot_type_fits(gc_type_t type)` | Whether an Array or a Table column of `type` is written as columns when it holds no single value: bool, char, int, float, time, duration, geo, cubic, enum and node references. |
+| `gc_column__of_slot` | `static inline u64_t gc_column__of_slot(gc_slot_t slot, gc_type_t type)` | The 64 bits a column stores for `slot` of `type`: 0 or 1 for a bool, the entry of an enum (`slot.tu32.right`), else `slot.u64`. |
+| `gc_column__write_pages` | `void gc_column__write_pages(const u64_t *values, u32_t n, bool floats, gc_buffer_t *buffer, gc_allocator_t *allocator)` | Writes the `n` values of `values` (readable up to `n + GC_COLUMN_PAD`) to `buffer` in pages of `GC_COLUMN_PAGE`, each a float column when `floats`, else an integer column. |
+| `gc_column__read_pages` | `bool gc_column__read_pages(u64_t *out, u32_t n, bool floats, gc_buffer_t *buffer, gc_allocator_t *allocator)` | Reads `n` values written by `gc_column__write_pages` into `out`, which holds `n + GC_COLUMN_PAD`. `false` on a truncated or malformed stream, or when out of memory. |
+| `gc_column__load_slots` | `bool gc_column__load_slots(gc_slot_t *slots, u8_t *types, u32_t stride, u32_t room, u32_t n, const char *null_bitset, gc_type_t type, u32_t abi_type, gc_buffer_t *buffer, const gc_machine_t *ctx)` | Reads a column of `n` slots of `type` written as columns (layout 2): slot `i` at `slots[i * stride]`, its type at `types[i * stride]`; null where `null_bitset` (nullptr: none) has its bit set, else the next value of the stream. An enum of `abi_type` is checked against its entries. `slots` holds `room` slots: with `n + GC_COLUMN_PAD` of them, contiguous and no null, values are decoded in place. `false` on a malformed stream. |
+
+### Example — round-trip an int column
+
+```c
+#include "gc/column.h"
+
+// scratch arrays sized GC_SBI_BLOCK_MAX_MAX + GC_COLUMN_PAD each (allocated by the caller)
+bool roundtrip(const u64_t *vals, u32_t n, gc_column_scratch_t *scratch, char *tmp, u64_t *out) {
+    // tmp holds gc_column__bound(n) bytes; vals readable up to n rounded up to 8; out holds n + GC_COLUMN_PAD
+    u32_t len = gc_column__encode_ints(vals, n, tmp, scratch);
+    u32_t consumed = 0;
+    return gc_column__decode_ints(out, n, tmp, len, &consumed, scratch) && consumed == len;
+}
+```

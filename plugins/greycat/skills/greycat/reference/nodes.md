@@ -38,7 +38,7 @@ n->name;                           // == n.resolve().name (deref + access)
 *n;                                // == n.resolve() — unary `*` is deref-shorthand
 ```
 
-Tagged `@deref("resolve")` — the `->` operator calls `resolve()` then accesses the result.
+The `->` operator calls `resolve()` then accesses the result.
 
 ## nodeTime<T>
 
@@ -65,7 +65,7 @@ for (t, v in s]from..to]) {} // from excluded
 for (t, v in s]from..to[) {} // from/to execluded
 ```
 
-Tagged `@iterable @deref("resolve")`.
+`for-in` walks its entries, and `->` reads the last value.
 
 ## nodeList<T>
 
