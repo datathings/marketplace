@@ -38,6 +38,8 @@ if (!ctx) {
 
 - `moe_cache_size` (`size_t`) - [EXPERIMENTAL] Device cache in bytes for MoE experts kept in host memory (e.g. when experts are overridden to CPU), split among the devices like the layers. Hot experts get cached on the GPU instead of being computed/streamed from host each step. `0` = disabled. Added in b11526. Default: 0.
 
+- `moe_cache_cpu_share` (`float`) - [EXPERIMENTAL] Share of MoE-cache *misses* computed on the CPU instead of being uploaded to the device (`0` = all uploaded). Tune together with `moe_cache_size`. Added in b13151. Default: 0.0.
+
 - `swa_full` (bool) - For models with Sliding Window Attention (SWA), allocate full context size instead of just the attention window. Set to true when you need to access tokens outside the SWA window. Check `llama_model_n_swa()` to detect if a model uses SWA. Default: false. Note: setting to false when `n_seq_max > 1` can cause bad performance.
 
 - `kv_unified` (bool) - Use a unified buffer across input sequences when computing attention. Try disabling when `n_seq_max > 1` for improved performance when sequences do not share a large prefix. Default: true.
@@ -46,7 +48,7 @@ if (!ctx) {
 
 - `n_outputs_max_per_seq` (`uint32_t`) - Maximum number of outputs per sequence (`0` = `n_outputs_max`). Used by backend (multi-output) sampling so a single sequence can sample more than one output per step. Added in b10416. Default: 0.
 
-- `defrag_thold` (float) - [DEPRECATED] Defragment the KV cache if holes/size > threshold, <= 0 disabled. This parameter is deprecated and should not be used in new code.
+- `defrag_thold` was **removed** in b13151 (it had been deprecated and ignored) — delete any assignment to it.
 
 **Backend Sampling parameters [EXPERIMENTAL]:**
 
@@ -60,7 +62,7 @@ if (!ctx) {
 
 - `n_rs_seq` (`uint32_t`) - Number of recurrent-state snapshots per sequence used for rollback in recurrent (Mamba/RWKV) or hybrid models. `0` disables rollback. Higher values allow more rollback steps at the cost of memory. Default: 0.
 
-- `ctx_other` (`struct llama_context *`) - A source/target/parent context that can be shared between two contexts, e.g. to share inference results or `llama_memory` (KV cache) between them. Used by MTP/speculative-decoding setups such as Gemma4 MTP. Added in b9704. Default: NULL.
+- `ctx_other` (`struct llama_context *`) - A source/target/parent context that can be shared between two contexts, e.g. to share inference results or `llama_memory` (KV cache) between them. Used by MTP/speculative-decoding setups such as Gemma4 MTP. Added in b9704. Default: NULL. Read it back with `llama_get_ctx_other()` (b13151).
 
 **Example with Backend Sampling:**
 ```c

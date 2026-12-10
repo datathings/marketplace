@@ -370,10 +370,10 @@ llama_sampler_chain_add(sampler, llama_sampler_init_top_p(0.9, 1));
 llama_sampler_chain_add(sampler, llama_sampler_init_temp(0.8));
 llama_sampler_chain_add(sampler, llama_sampler_init_dist(LLAMA_DEFAULT_SEED));
 
-// Decoding loop
+// Decoding loop (batch is a llama_batch_ext *)
 while (...) {
-    llama_decode(ctx, batch);
-    llama_token token = llama_sampler_sample(sampler, ctx, -1);
+    llama_process(ctx, LLAMA_PROCESS_TYPE_DECODE, batch);
+    llama_token token = llama_sampler_sample(sampler, ctx, -1);  // or the batch index of the output entry
     // Use token...
 }
 
@@ -514,8 +514,8 @@ ctx_params.n_samplers = 1;
 // Create context with backend sampling
 struct llama_context * ctx = llama_init_from_model(model, ctx_params);
 
-// After decode, retrieve backend-sampled token
-llama_decode(ctx, batch);
+// After processing, retrieve backend-sampled token
+llama_process(ctx, LLAMA_PROCESS_TYPE_DECODE, batch);
 llama_token token = llama_get_sampled_token_ith(ctx, -1);
 if (token != LLAMA_TOKEN_NULL) {
     // Token was sampled on backend

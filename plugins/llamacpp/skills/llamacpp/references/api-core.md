@@ -45,8 +45,8 @@ This is the core API reference covering initialization, parameters, and model lo
 - `llama_token_to_piece()` - Single token -> text
 
 **Inference:**
-- `llama_decode()` - Process token batch
-- `llama_batch_ext_init()` + `llama_process()` - Extended batch API (b11284+)
+- `llama_batch_ext_init()` + `llama_batch_ext_add_token()` + `llama_batch_ext_set_pos()` - Build a batch
+- `llama_process(ctx, LLAMA_PROCESS_TYPE_DECODE, batch)` - Process it (replaces deprecated `llama_decode()`, b13151)
 - `llama_get_logits_ith()` - Get token probabilities
 - `llama_get_embeddings_ith()` - Extract embeddings
 
@@ -344,12 +344,24 @@ typedef struct llama_model_quantize_params {
     const struct llama_model_tensor_override * tt_overrides;    // tensor type overrides
     const int32_t * prune_layers;                               // layer indices to prune
     size_t max_buf_size;                                        // max bytes of tensor rows kept in memory at once, 0 = default (8 GiB)
+    // --- b13151+: automatic per-tensor type selection to hit a size target ---
+    const struct llama_model_imatrix_data * activations;        // activations data (from imatrix)
+    const struct llama_model_imatrix_data * statistics;         // statistics data (from imatrix)
+    const char * const * stats_schema;                          // statistics schema names
+    float target_bpw;                                           // target bits per weight (default -1 = off)
+    int64_t target_size;                                        // target file size in bytes (default -1 = off)
+    const char * state_file;                                    // bpw search state/checkpoint file (resumable)
+    const enum ggml_type * target_exclude;                      // GGML types excluded from the search
+    ggml_abort_callback abort_callback;                         // return true to abort quantization
+    void * abort_callback_data;                                 // user data for abort_callback
 } llama_model_quantize_params;
 ```
 
 **Note:** The quantization params struct uses properly typed pointers instead of `void *`. The `tensor_types` field was renamed to `tt_overrides`.
 
 **`max_buf_size` (b10665+):** caps how many bytes of tensor rows the quantizer keeps resident at once. `0` selects the default of 8 GiB. Lower it to quantize very large models on memory-constrained machines; the quantizer then streams rows in smaller chunks.
+
+**Target-size quantization (b13151+):** set `target_bpw` (bits per weight) or `target_size` (output bytes) and the quantizer picks per-tensor quant types that reach the target at lowest estimated error (uses `imatrix`/`activations`/`statistics` when provided). Both default to `-1` (disabled). `state_file` persists search progress so an interrupted run can resume; `target_exclude` lists `ggml_type`s the search must not pick; `abort_callback` lets you cancel. Always start from `llama_model_quantize_default_params()` — the struct grew 9 fields.
 
 ### Enum Values
 
@@ -359,6 +371,7 @@ LLAMA_FTYPE_MOSTLY_MXFP4_MOE = 38  // MXFP4 MOE quantization (except 1d tensors)
 LLAMA_FTYPE_MOSTLY_NVFP4     = 39  // NVFP4 quantization (except 1d tensors)
 LLAMA_FTYPE_MOSTLY_Q1_0      = 40  // Q1_0 quantization (except 1d tensors)
 LLAMA_FTYPE_MOSTLY_Q2_0      = 41  // Q2_0 quantization (except 1d tensors), CPU backend
+LLAMA_FTYPE_MOSTLY_F8_E4M3   = 42  // OCP FP8 E4M3 (except 1d tensors) (b13151+)
 
 // New split mode
 LLAMA_SPLIT_MODE_TENSOR = 3    // Backend-agnostic tensor parallelism

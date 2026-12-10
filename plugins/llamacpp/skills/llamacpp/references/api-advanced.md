@@ -360,14 +360,8 @@ Run a training epoch.
 
 ## Key Data Structures
 
-### llama_batch
-Input data for `llama_encode`/`llama_decode`:
-- `n_tokens`: Number of tokens in the batch
-- `token`: Token IDs (used when `embd` is NULL)
-- `embd`: Token embeddings (used when `token` is NULL)
-- `pos`: Token positions (NULL for automatic tracking)
-- `seq_id`: Sequence IDs for each token (NULL defaults to sequence 0)
-- `logits`: Whether to output logits for each token (NULL outputs last token only for generation)
+### llama_batch_ext (opaque)
+Input for `llama_process()`. Built with `llama_batch_ext_init(ctx)` + `_add_token()`/`_add_embd()` + `_set_pos()` + `_set_output_logits()` — see [api-inference.md](api-inference.md#batch-operations). The public `struct llama_batch` (fields `n_tokens`/`token`/`embd`/`pos`/`n_seq_id`/`seq_id`/`logits`) is **[DEPRECATED] since b13151**, together with every function that takes or returns it.
 
 ### llama_model_params
 Model loading parameters (get defaults via `llama_model_default_params()`):
@@ -400,14 +394,15 @@ Context parameters (get defaults via `llama_context_default_params()`):
 - `pooling_type`: Pooling type
 - `attention_type`: Attention type
 - `flash_attn_type`: Flash attention configuration
-- `defrag_thold`: [DEPRECATED] KV cache defrag threshold
 - `op_offload`: Offload host tensor operations to device
 - `moe_cache_size`: [EXPERIMENTAL] Device cache (bytes) for MoE experts kept in host memory, 0 = disabled (b11526+)
+- `moe_cache_cpu_share`: [EXPERIMENTAL] Share of MoE-cache misses computed on CPU instead of uploaded, 0 = all uploaded (b13151+)
 - `swa_full`: Use full-size SWA cache
 - `kv_unified`: Use a unified buffer across input sequences
 - `samplers`: [EXPERIMENTAL] Backend sampler chain configuration
 - `n_samplers`: Number of backend sampler configurations
-- `ctx_other`: [EXPERIMENTAL] Source/target/parent context for sharing results or `llama_memory` between two contexts (e.g. MTP) (b9704+)
+- `ctx_other`: [EXPERIMENTAL] Source/target/parent context for sharing results or `llama_memory` between two contexts (e.g. MTP) (b9704+); read back with `llama_get_ctx_other()` (b13151+)
+- (`defrag_thold` was removed in b13151)
 
 ### llama_token_data / llama_token_data_array
 Used for sampling:

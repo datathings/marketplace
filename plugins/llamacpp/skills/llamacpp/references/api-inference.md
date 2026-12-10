@@ -3,7 +3,8 @@
 Part 4 of 6 | [Core](api-core.md) | [Model Info](api-model-info.md) | [Context](api-context.md) | **Inference** | [Sampling](api-sampling.md) | [Advanced](api-advanced.md)
 
 This file covers:
-- Batch Operations - Create and manage token batches
+- Batch Operations - Extended batch API (`llama_batch_ext` + `llama_process`), migration from deprecated `llama_batch`
+- NextN / speculative decoding hooks (b13151+)
 - Inference & Decoding - Run inference, get logits and embeddings
 - Vocabulary & Tokenization - Tokenize text, convert tokens
 - Chat Templates - Format chat conversations
@@ -14,51 +15,11 @@ For complete API navigation, see [api-core.md](api-core.md).
 
 ## Batch Operations
 
-### llama_batch_get_one
-```c
-struct llama_batch llama_batch_get_one(
-    llama_token * tokens,
-    int32_t n_tokens);
-```
-Return batch for single sequence of tokens. The sequence ID will be fixed to 0. The position of tokens will be tracked automatically. This is a helper function to facilitate transition to the new batch API - avoid using it for new code.
+**b13151:** the extended batch API below is the only non-deprecated way to run inference. `struct llama_batch`, `llama_batch_get_one()`, `llama_batch_init()`, `llama_batch_free()`, `llama_decode()` and `llama_encode()` are `DEPRECATED` (compiler warnings; still functional — `llama_decode()` converts to `llama_batch_ext` internally). See [Migrating from llama_batch](#migrating-from-llama_batch-b13151).
 
-**Usage:**
-```c
-llama_token tokens[] = {1, 2, 3, 4, 5};
-struct llama_batch batch = llama_batch_get_one(tokens, 5);
-llama_decode(ctx, batch);
-```
+### Extended Batch API
 
-### llama_batch_init
-```c
-struct llama_batch llama_batch_init(
-    int32_t n_tokens,
-    int32_t embd,
-    int32_t n_seq_max);
-```
-Allocate a batch of tokens on the heap. Must be freed with `llama_batch_free()`.
-
-**Parameters:**
-- `n_tokens`: Maximum number of tokens
-- `embd`: If != 0, allocate `llama_batch.embd` with size `n_tokens * embd * sizeof(float)`. Otherwise, allocate `llama_batch.token` to store `n_tokens` token IDs
-- `n_seq_max`: Maximum number of sequences each token can be assigned to
-
-**Usage:**
-```c
-struct llama_batch batch = llama_batch_init(512, 0, 1);
-// Use batch...
-llama_batch_free(batch);
-```
-
-### llama_batch_free
-```c
-void llama_batch_free(struct llama_batch batch);
-```
-Free a batch allocated with `llama_batch_init()`.
-
-### Extended Batch API (b11284+)
-
-An opaque, context-bound batch builder, processed with `llama_process()`. Replaces manual `llama_batch` field filling, supports multiple positions per token (M-RoPE) and mixed token/embedding entries. Used internally by `mtmd`, speculative decoding and the server.
+An opaque, context-bound batch builder, processed with `llama_process()`. Supports multiple positions per token (M-RoPE) and mixed token/embedding entries.
 
 ```c
 enum llama_process_type {
@@ -92,7 +53,13 @@ int32_t llama_batch_ext_add_embd (struct llama_batch_ext * batch, llama_seq_id s
 Append an entry for `seq_id`. `_add` uses defaults (`id = LLAMA_TOKEN_NULL`, `embd = nullptr`); `_add_token`/`_add_embd` set a token ID or an input embedding.
 
 - **Position is NOT set** — the caller must call `llama_batch_ext_set_pos()` for every entry.
-- **Returns:** the batch index (`>= 0`) used by the `_set_*` functions. On error: `-1` batch is full, `-2` token is invalid (`id == LLAMA_TOKEN_NULL` or invalid embd), `-3` invalid sequence id.
+- **Returns:** the batch index (`>= 0`) used by the `_set_*` functions and by `llama_get_logits_ith()` / `llama_sampler_sample()`. On error: `-1` batch is full, `-2` token is invalid (`id == LLAMA_TOKEN_NULL` or invalid embd), `-3` invalid sequence id.
+
+#### llama_batch_ext_add_embd_row
+```c
+int32_t llama_batch_ext_add_embd_row(struct llama_batch_ext * batch, llama_seq_id seq_id, int32_t row);
+```
+**New in b13151 (speculative / DFlash).** Add an entry whose embedding is row `row` of the layer-input *device* buffer of `ctx_other` (no host copy). All entries of the batch must be of this kind; set `n_pos_per_embd` positions with `llama_batch_ext_set_pos()`. Check `llama_supports_embd_row(ctx)` first. Returns the batch index or the `llama_batch_ext_add()` error codes.
 
 #### llama_batch_ext_add_seq
 ```c
@@ -108,14 +75,20 @@ Add the entry at `idx` to another sequence (position stays the same). Call **bef
 bool llama_batch_ext_set_embd_token(struct llama_batch_ext * batch, int32_t idx, struct llama_embd embd);
 bool llama_batch_ext_set_embd_state(struct llama_batch_ext * batch, int32_t idx, struct llama_embd embd);
 ```
-`_set_embd_token`: set the token embedding of entry `idx` (after `_add_token()` to have both an ID and an embedding). `_set_embd_state`: set an extra hidden "state" embedding carried over from a previous stage (e.g. MTP: N layers of the target model; Qwen3 VL deepstack: N layers of the vision encoder; LiliCorr: context embeddings for the transformers). Returns `false` if the context does not take a state embedding — as of b11895 only MTP and LiliCorr contexts do (it was a stub always returning `false` in b11284).
+`_set_embd_token`: set the token embedding of entry `idx` (after `_add_token()` to have both an ID and an embedding). `_set_embd_state`: set an extra hidden "state" embedding carried over from a previous stage (e.g. MTP: N layers of the target model; Qwen3 VL deepstack: N layers of the vision encoder; LiliCorr: context embeddings for the transformers). Returns `false` if the context does not take a state embedding (MTP and LiliCorr contexts do).
+
+#### llama_batch_ext_set_embd_state_row
+```c
+bool llama_batch_ext_set_embd_state_row(struct llama_batch_ext * batch, int32_t idx, int32_t row);
+```
+**New in b13151.** Device-side variant of `_set_embd_state`: the state of entry `idx` is row `row` of the `h_nextn` device buffer of the context registered with `llama_set_ctx_state_src()`. All entries of a batch have a state row, or none.
 
 #### llama_batch_ext_set_output_embd / llama_batch_ext_set_output_logits
 ```c
 bool llama_batch_ext_set_output_embd  (struct llama_batch_ext * batch, int32_t idx, bool value);
 bool llama_batch_ext_set_output_logits(struct llama_batch_ext * batch, int32_t idx, bool value);
 ```
-Request outputs for entry `idx`. For now the two are equivalent (both set the same output flag).
+Request outputs for entry `idx`. For now the two are equivalent (both set the same output flag). Outputs are off unless requested (embedding contexts, `embeddings = true`, output every token regardless).
 
 #### llama_batch_ext_set_pos
 ```c
@@ -124,7 +97,7 @@ bool llama_batch_ext_set_pos(
     int32_t idx,
     const llama_pos * pos);
 ```
-Set the position of entry `idx`. For M-RoPE models, embedding entries need `n_pos_per_embd` positions per token (pass an array) in the order `[t, y, x, z]` — `t` is also the KV cache position; text tokens need a single position. Returns `false` on invalid `idx` or NULL `pos`.
+Set the position of entry `idx` (pass a pointer, e.g. `&pos`). For M-RoPE models, embedding entries need `n_pos_per_embd` positions per token (pass an array) in the order `[t, y, x, z]` — `t` is also the KV cache position; text tokens need a single position. Returns `false` on invalid `idx` or NULL `pos`.
 
 #### llama_process
 ```c
@@ -133,49 +106,51 @@ int32_t llama_process(
     enum llama_process_type type,
     struct llama_batch_ext * batch);
 ```
-Run the batch through the encoder (`LLAMA_PROCESS_TYPE_ENCODE`) or decoder (`LLAMA_PROCESS_TYPE_DECODE`). **Return values are the same as `llama_decode()`.**
+Run the batch through the encoder (`LLAMA_PROCESS_TYPE_ENCODE`) or decoder (`LLAMA_PROCESS_TYPE_DECODE`).
 
-**Reading outputs:** batch_ext-specific `get_embeddings()`/`get_logits()` are still a TODO in the header. Use the regular context getters with the batch index — `llama_get_logits_ith(ctx, idx)` / `llama_get_embeddings_ith(ctx, idx)` (this is what llama.cpp's own speculative decoding does). See [workflows.md](workflows.md#16-extended-batch-api-llama_process).
+- **ENCODE** (encoder-decoder models, e.g. T5): does not use the KV cache; stores the encoder output for the decoder's cross-attention. `0` = success, `< 0` = error (memory state restored).
+- **DECODE** (requires a context with memory):
+  - `0`: Success
+  - `1`: Could not find a KV slot (reduce batch size or increase context)
+  - `2`: Aborted (processed ubatches remain in memory)
+  - `-1`: Invalid input batch
+  - `< -1`: Fatal error (processed ubatches remain in memory)
+
+**Reading outputs:** batch_ext-specific `get_embeddings()`/`get_logits()` are still a TODO in the header. Use the context getters with the **batch index** returned by `_add_token()` — `llama_get_logits_ith(ctx, idx)`, `llama_get_embeddings_ith(ctx, idx)`, `llama_sampler_sample(smpl, ctx, idx)` (`-1` = last output also works). See [workflows.md](workflows.md#0-batch-helper-used-by-all-examples).
+
+**Usage:**
+```c
+struct llama_batch_ext * batch = llama_batch_ext_init(ctx);
+int32_t idx = -1;
+for (int32_t i = 0; i < n_tokens; i++) {
+    idx = llama_batch_ext_add_token(batch, /*seq_id*/ 0, tokens[i]);
+    llama_pos pos = n_past + i;                 // caller tracks positions
+    llama_batch_ext_set_pos(batch, idx, &pos);
+}
+llama_batch_ext_set_output_logits(batch, idx, true);  // logits for the last token only
+if (llama_process(ctx, LLAMA_PROCESS_TYPE_DECODE, batch) != 0) { /* handle */ }
+n_past += n_tokens;
+float * logits = llama_get_logits_ith(ctx, idx);
+llama_batch_ext_free(batch);
+```
+
+### Migrating from llama_batch (b13151)
+
+| Deprecated | Replacement |
+|---|---|
+| `llama_batch_get_one(tokens, n)` | `llama_batch_ext_clear()` + loop of `llama_batch_ext_add_token(b, 0, tok)` + `llama_batch_ext_set_pos(b, idx, &pos)`; set output on the last entry |
+| `llama_batch_init(n, embd, n_seq_max)` | `llama_batch_ext_init(ctx)` (capacity `n_batch`, seq ids `< n_seq_max` from the context) |
+| `llama_batch_free(batch)` | `llama_batch_ext_free(batch)` |
+| writing `batch.token/pos/seq_id/logits[i]` | `_add_token()` / `_set_pos()` / `_add_seq()` / `_set_output_logits()` |
+| `batch.embd` | `llama_batch_ext_add_embd(b, seq, (struct llama_embd){ data, n_rows, n_embd })` |
+| `llama_decode(ctx, batch)` | `llama_process(ctx, LLAMA_PROCESS_TYPE_DECODE, batch)` (same return codes) |
+| `llama_encode(ctx, batch)` | `llama_process(ctx, LLAMA_PROCESS_TYPE_ENCODE, batch)` |
+
+Gotchas: `llama_batch_get_one()` tracked positions automatically — with `llama_batch_ext` **you must keep `n_past` yourself**. Output index `i` passed to `llama_get_logits_ith()` is the batch index returned by `_add_*()`.
 
 ---
 
 ## Inference & Decoding
-
-### llama_encode
-```c
-int32_t llama_encode(
-    struct llama_context * ctx,
-    struct llama_batch batch);
-```
-Process a batch of tokens without using KV cache. For encoder-decoder models, processes the batch using the encoder and stores the output internally for later use by the decoder's cross-attention layers.
-
-**Returns:**
-- `0`: Success
-- `< 0`: Error (memory state is restored)
-
-### llama_decode
-```c
-int32_t llama_decode(
-    struct llama_context * ctx,
-    struct llama_batch batch);
-```
-Process a batch of tokens. Requires the context to have memory. For encoder-decoder models, processes using the decoder.
-
-**Returns:**
-- `0`: Success
-- `1`: Could not find a KV slot (try reducing batch size or increase context)
-- `2`: Aborted (processed ubatches remain in memory)
-- `-1`: Invalid input batch
-- `< -1`: Fatal error (processed ubatches remain in memory)
-
-**Usage:**
-```c
-struct llama_batch batch = llama_batch_get_one(tokens, n_tokens);
-int ret = llama_decode(ctx, batch);
-if (ret != 0) {
-    // Handle error
-}
-```
 
 ### llama_set_n_threads
 ```c
@@ -240,7 +215,7 @@ Wait until all computations are finished. Automatically done when obtaining resu
 ```c
 float * llama_get_logits(struct llama_context * ctx);
 ```
-Get token logits from the last `llama_decode()` call. Logits for which `llama_batch.logits[i] != 0` are stored contiguously.
+Get token logits from the last `llama_process()` call. Logits of entries with output requested (`llama_batch_ext_set_output_logits()`) are stored contiguously. Prefer `llama_get_logits_ith()` (the header plans to deprecate this one).
 
 **Returns:** Pointer to logits array. Shape: `[n_outputs, n_vocab]`
 
@@ -259,7 +234,7 @@ float * logits = llama_get_logits_ith(ctx, -1);  // Get logits for last token
 ```c
 float * llama_get_embeddings(struct llama_context * ctx);
 ```
-Get all output token embeddings. Returns NULL when `pooling_type == LLAMA_POOLING_TYPE_NONE` with generative models.
+Get all output token embeddings. Returns NULL when `pooling_type == LLAMA_POOLING_TYPE_NONE` with generative models. Prefer `llama_get_embeddings_ith()` (the header plans to deprecate this one).
 
 **Returns:** Pointer to embeddings array. Shape: `[n_outputs * n_embd]`
 
@@ -280,6 +255,43 @@ float * llama_get_embeddings_seq(
 Get embeddings for a sequence ID. Returns NULL if `pooling_type` is `LLAMA_POOLING_TYPE_NONE`. For `LLAMA_POOLING_TYPE_RANK`, returns `float[n_cls_out]` with rank(s).
 
 **Returns:** Shape: `[n_embd]` or `[n_cls_out]` for ranking models
+
+### NextN / Speculative Decoding API (b13151+)
+
+Promoted from the internal `llama-ext.h` in b13151. Low-level hooks used by llama.cpp's MTP / EAGLE3 / DFlash speculative drivers (`common/speculative.cpp`); most applications never need them. "nextn" embeddings = the final hidden state (`h_nextn`) fed to a NextN/MTP head or draft model.
+
+```c
+// Output nextn embeddings: masked=true -> only entries with output set; false -> every token
+void    llama_set_embeddings_nextn     (struct llama_context * ctx, bool value, bool masked);
+float * llama_get_embeddings_nextn     (struct llama_context * ctx);            // like llama_get_embeddings()
+float * llama_get_embeddings_nextn_ith (struct llama_context * ctx, int32_t i); // like llama_get_embeddings_ith()
+
+// Which appended NextN block the MTP graph runs (il = n_layer + offset); chain multiple heads. Default 0
+void    llama_set_nextn_layer_offset   (struct llama_context * ctx, int32_t offset);
+
+// Input embeddings of a given layer (e.g. target layers for EAGLE3/DFlash, see llama_model_target_layer_ids())
+void    llama_set_embeddings_layer_inp (struct llama_context * ctx, uint32_t lid, bool value);
+float * llama_get_embeddings_layer_inp (struct llama_context * ctx, uint32_t lid);
+// Keep enabled layer inputs on device: buffer [n_layer_inp*n_embd, n_batch], row r = batch index r
+void    llama_set_embeddings_layer_inp_dev(struct llama_context * ctx, bool value);
+// Whether llama_process() accepts llama_batch_ext_add_embd_row() entries (DFlash/DSpark decoder ctx)
+bool    llama_supports_embd_row        (const struct llama_context * ctx);
+
+// Keep unmasked h_nextn rows on device: [n_embd_out, n_batch + n_seq_max]; row n_batch+s is free for seq s.
+// Returns false if unusable (rows then go to host memory)
+bool    llama_set_embeddings_nextn_dev (struct llama_context * ctx, bool value);
+// Copy device h_nextn rows to/from host, ordered after the last decode and its readers
+bool    llama_get_embeddings_nextn_rows(struct llama_context * ctx, int64_t row0, int64_t n_rows, float * out);
+bool    llama_set_embeddings_nextn_rows(struct llama_context * ctx, int64_t row0, int64_t n_rows, const float * data);
+
+// Read batch state rows (llama_batch_ext_set_embd_state_row) from ctx_src's h_nextn device buffer.
+// Returns whether decode accepts batches with state rows
+bool    llama_set_ctx_state_src        (struct llama_context * ctx, struct llama_context * ctx_src);
+// The paired context (llama_context_params.ctx_other), e.g. the target of a draft ctx; may be NULL
+struct llama_context * llama_get_ctx_other(struct llama_context * ctx);
+```
+
+**Typical EAGLE3 wiring:** for each `id` in `llama_model_target_layer_ids(model_dft)`: `id < n_layer(target)` → `llama_set_embeddings_layer_inp(ctx_tgt, id, true)`, `id == n_layer` → `llama_set_embeddings_nextn(ctx_tgt, true, false)`; on the draft context `llama_set_embeddings_nextn(ctx_dft, true, true)`.
 
 ---
 
@@ -459,7 +471,8 @@ Convert tokens back into text.
 
 **Returns:**
 - Positive: Number of chars/bytes (no more than `text_len_max`)
-- Negative: Number of chars/bytes that would have been returned
+- Negative: Number of chars/bytes that would have been returned (buffer too small)
+- `INT32_MIN`: Overflow — the detokenized size exceeds `int32_t` (b13151 fix; previously the length silently overflowed)
 
 ---
 

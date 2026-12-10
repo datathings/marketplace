@@ -2,7 +2,12 @@
 
 Complete working examples for common llama.cpp tasks. This document combines workflow patterns with production-ready applications.
 
+All examples use the b13151 non-deprecated API: `llama_batch_ext` + `llama_process()`. The old `llama_batch` / `llama_batch_get_one()` / `llama_batch_init()` / `llama_decode()` / `llama_encode()` are deprecated — see the [migration table](api-inference.md#migrating-from-llama_batch-b13151).
+
 ## Table of Contents
+
+### Batch Helper (0)
+0. [Batch Helper (used by all examples)](#0-batch-helper-used-by-all-examples)
 
 ### Basic Workflows (1-5)
 1. [Basic Text Generation](#1-basic-text-generation)
@@ -27,12 +32,42 @@ Complete working examples for common llama.cpp tasks. This document combines wor
 14. [Interactive Chat Application](#14-interactive-chat-application)
 15. [Streaming Generation](#15-streaming-generation)
 
-### New API (16)
+### Extended Batch Details (16)
 16. [Extended Batch API (llama_process)](#16-extended-batch-api-llama_process)
 
 ### Reference
 - [Best Practices](#best-practices)
 - [Compilation](#compilation)
+
+---
+
+## 0. Batch Helper (used by all examples)
+
+`llama_batch_ext` never assigns positions, so the caller tracks `n_past`. Every example below pastes this helper (valid C and C++):
+
+```c
+#include "llama.h"
+
+// Reset `batch` and fill it with n tokens of sequence `seq_id` at positions pos0..pos0+n-1.
+// Requests logits for the last token only. Returns that token's batch index (pass it to
+// llama_sampler_sample()/llama_get_logits_ith()), or < 0 on error (-1 full, -2 bad token, -3 bad seq).
+// n must be <= llama_n_batch(ctx); split longer prompts into chunks.
+static int32_t batch_fill(struct llama_batch_ext * batch, const llama_token * tokens, int32_t n,
+                          llama_seq_id seq_id, llama_pos pos0) {
+    llama_batch_ext_clear(batch);
+    int32_t idx = -1;
+    for (int32_t i = 0; i < n; i++) {
+        idx = llama_batch_ext_add_token(batch, seq_id, tokens[i]);
+        if (idx < 0) return idx;
+        llama_pos pos = pos0 + i;
+        llama_batch_ext_set_pos(batch, idx, &pos);
+    }
+    if (idx >= 0) llama_batch_ext_set_output_logits(batch, idx, true);
+    return idx;
+}
+```
+
+Usage pattern: `batch_fill(batch, toks, n, 0, n_past)` → `llama_process(ctx, LLAMA_PROCESS_TYPE_DECODE, batch)` → `n_past += n`.
 
 ---
 
@@ -110,11 +145,14 @@ int main() {
     llama_sampler_chain_add(sampler, llama_sampler_init_temp(0.8));
     llama_sampler_chain_add(sampler, llama_sampler_init_dist(1234));
 
-    // 6. Process prompt
-    struct llama_batch batch = llama_batch_get_one(tokens, n_tokens);
+    // 6. Process prompt (batch_fill() from section 0)
+    struct llama_batch_ext * batch = llama_batch_ext_init(ctx);  // capacity = n_batch
+    llama_pos n_past = 0;
 
-    if (llama_decode(ctx, batch) != 0) {
+    if (batch_fill(batch, tokens, n_tokens, 0, n_past) < 0 ||
+        llama_process(ctx, LLAMA_PROCESS_TYPE_DECODE, batch) != 0) {
         fprintf(stderr, "Failed to decode prompt\n");
+        llama_batch_ext_free(batch);
         llama_sampler_free(sampler);
         llama_free(ctx);
         llama_model_free(model);
@@ -142,10 +180,12 @@ int main() {
             fflush(stdout);
         }
 
-        // Prepare batch for next token
-        batch = llama_batch_get_one(&new_token, 1);
+        // Feed the sampled token back at the next position
+        n_past += n_tokens;
+        n_tokens = 1;
+        batch_fill(batch, &new_token, 1, 0, n_past);
 
-        if (llama_decode(ctx, batch) != 0) {
+        if (llama_process(ctx, LLAMA_PROCESS_TYPE_DECODE, batch) != 0) {
             fprintf(stderr, "Failed to decode\n");
             break;
         }
@@ -156,6 +196,7 @@ int main() {
     printf("\n");
 
     // 8. Cleanup
+    llama_batch_ext_free(batch);
     llama_sampler_free(sampler);
     llama_free(ctx);
     llama_model_free(model);
@@ -304,10 +345,11 @@ int main(int argc, char ** argv) {
         return 1;
     }
 
-    const llama_pooling_type pooling = llama_pooling_type(ctx);
+    const enum llama_pooling_type pooling = llama_pooling_type(ctx);  // `enum` needed: the function name hides the type
     llama_memory_t mem = llama_get_memory(ctx);
 
-    // 3. Process texts in batches
+    // 3. Process texts (batch_fill() from section 0)
+    llama_batch_ext * batch = llama_batch_ext_init(ctx);
     const int n_texts = texts.size();
     std::vector<float> all_embeddings(n_texts * n_embd);
 
@@ -333,11 +375,14 @@ int main(int argc, char ** argv) {
             continue;
         }
 
-        // Create batch for this sequence
-        llama_batch batch = llama_batch_get_one(tokens.data(), tokens.size());
+        // Fill the batch for sequence 0 (embedding contexts output every token)
+        if (batch_fill(batch, tokens.data(), (int32_t) tokens.size(), 0, 0) < 0) {
+            fprintf(stderr, "Text %d does not fit in n_batch\n", i);
+            continue;
+        }
 
         // Decode
-        if (llama_decode(ctx, batch) < 0) {
+        if (llama_process(ctx, LLAMA_PROCESS_TYPE_DECODE, batch) < 0) {
             fprintf(stderr, "Failed to decode text %d\n", i);
             continue;
         }
@@ -410,6 +455,7 @@ int main(int argc, char ** argv) {
         }
     }
 
+    llama_batch_ext_free(batch);
     llama_free(ctx);
     llama_model_free(model);
 
@@ -444,6 +490,7 @@ int main() {
     struct llama_context_params ctx_params = llama_context_default_params();
     ctx_params.n_ctx = 2048;
     ctx_params.n_batch = 512;
+    ctx_params.n_seq_max = 3;   // one sequence per prompt (seq ids must be < n_seq_max)
     struct llama_context * ctx = llama_init_from_model(model, ctx_params);
 
     const struct llama_vocab * vocab = llama_model_get_vocab(model);
@@ -456,26 +503,29 @@ int main() {
     };
     int n_prompts = 3;
 
-    // Allocate batch manually for multiple sequences
-    struct llama_batch batch = llama_batch_init(512, 0, n_prompts);
+    // One batch holding all sequences (capacity = n_batch)
+    struct llama_batch_ext * batch = llama_batch_ext_init(ctx);
+    int32_t last_idx[3];  // batch index of each prompt's last token
 
     for (int i = 0; i < n_prompts; i++) {
         llama_token tokens[128];
         int n = llama_tokenize(vocab, prompts[i], strlen(prompts[i]), tokens, 128, true, false);
 
-        // Add tokens to batch
+        // Add tokens to batch under sequence i (no clear: sequences share the batch)
         for (int j = 0; j < n; j++) {
-            batch.token[batch.n_tokens] = tokens[j];
-            batch.pos[batch.n_tokens] = j;
-            batch.n_seq_id[batch.n_tokens] = 1;
-            batch.seq_id[batch.n_tokens] = &((llama_seq_id[]){i})[0];  // Sequence i
-            batch.logits[batch.n_tokens] = (j == n - 1);  // Only last token outputs logits
-            batch.n_tokens++;
+            int32_t idx = llama_batch_ext_add_token(batch, i, tokens[j]);
+            if (idx < 0) { fprintf(stderr, "batch add failed: %d\n", idx); return 1; }
+            llama_pos pos = j;                                  // positions are per sequence
+            llama_batch_ext_set_pos(batch, idx, &pos);
+            if (j == n - 1) {
+                llama_batch_ext_set_output_logits(batch, idx, true);  // only last token outputs logits
+                last_idx[i] = idx;
+            }
         }
     }
 
     // Decode batch
-    if (llama_decode(ctx, batch) != 0) {
+    if (llama_process(ctx, LLAMA_PROCESS_TYPE_DECODE, batch) != 0) {
         fprintf(stderr, "Failed to decode batch\n");
         return 1;
     }
@@ -487,7 +537,7 @@ int main() {
     llama_sampler_chain_add(sampler, llama_sampler_init_dist(1234));
 
     for (int i = 0; i < n_prompts; i++) {
-        float * logits = llama_get_logits_ith(ctx, i);
+        float * logits = llama_get_logits_ith(ctx, last_idx[i]);  // batch index, not prompt index
         int n_vocab = llama_vocab_n_tokens(vocab);
         llama_token_data_array candidates = {
             .data = malloc(n_vocab * sizeof(llama_token_data)),
@@ -513,7 +563,7 @@ int main() {
         free(candidates.data);
     }
 
-    llama_batch_free(batch);
+    llama_batch_ext_free(batch);
     llama_sampler_free(sampler);
     llama_free(ctx);
     llama_model_free(model);
@@ -552,11 +602,11 @@ int main() {
 
     // Process sequence 0
     const char * prompt1 = "Hello";
-    // ... tokenize and decode for seq_id = 0 ...
+    // ... tokenize, batch_fill(batch, toks, n, /*seq_id*/ 0, 0), llama_process(...) ...
 
     // Process sequence 1 independently
     const char * prompt2 = "Goodbye";
-    // ... tokenize and decode for seq_id = 1 ...
+    // ... tokenize, batch_fill(batch, toks, n, /*seq_id*/ 1, 0), llama_process(...) ...
 
     // Copy sequence 0 to sequence 2 (for speculative decoding or similar)
     llama_memory_seq_cp(mem, 0, 2, -1, -1);  // Copy all positions
@@ -659,8 +709,10 @@ int main() {
     llama_token tokens[128];
     int n_tokens = llama_tokenize(vocab, prompt, strlen(prompt), tokens, 128, true, false);
 
-    struct llama_batch batch = llama_batch_get_one(tokens, n_tokens);
-    llama_decode(ctx, batch);
+    struct llama_batch_ext * batch = llama_batch_ext_init(ctx);   // batch_fill() from section 0
+    batch_fill(batch, tokens, n_tokens, 0, 0);
+    llama_process(ctx, LLAMA_PROCESS_TYPE_DECODE, batch);
+    llama_batch_ext_free(batch);
 
     // Save state to memory
     size_t state_size = llama_state_get_size(ctx);
@@ -802,37 +854,38 @@ int main() {
 
     const struct llama_vocab * vocab = llama_model_get_vocab(model);
 
-    // 1. Encode input with llama_encode (for encoder)
+    // 1. Encode input with LLAMA_PROCESS_TYPE_ENCODE (batch_fill() from section 0)
     const char * input = "Translate to French: Hello, how are you?";
     llama_token input_tokens[128];
     int n_input = llama_tokenize(vocab, input, strlen(input), input_tokens, 128, true, false);
 
-    struct llama_batch encoder_batch = llama_batch_get_one(input_tokens, n_input);
+    struct llama_batch_ext * batch = llama_batch_ext_init(ctx);
+    batch_fill(batch, input_tokens, n_input, 0, 0);
 
-    if (llama_encode(ctx, encoder_batch) != 0) {
+    if (llama_process(ctx, LLAMA_PROCESS_TYPE_ENCODE, batch) != 0) {
         fprintf(stderr, "Encoding failed\n");
         return 1;
     }
 
-    // 2. Start decoder with special start token
+    // 2. Start decoder with special start token (fall back to BOS)
     llama_token decoder_start = llama_model_decoder_start_token(model);
+    if (decoder_start == LLAMA_TOKEN_NULL) {
+        decoder_start = llama_vocab_bos(vocab);
+    }
     llama_token decoder_tokens[256];
     decoder_tokens[0] = decoder_start;
     int n_decoded = 1;
 
-    // 3. Decode with llama_decode (for decoder)
+    // 3. Decode with LLAMA_PROCESS_TYPE_DECODE, one token at a time (decoder positions start at 0)
     struct llama_sampler * sampler = llama_sampler_chain_init(
         llama_sampler_chain_default_params()
     );
     llama_sampler_chain_add(sampler, llama_sampler_init_greedy());
 
     while (n_decoded < 256) {
-        struct llama_batch decoder_batch = llama_batch_get_one(
-            &decoder_tokens[n_decoded - 1],
-            1
-        );
+        batch_fill(batch, &decoder_tokens[n_decoded - 1], 1, 0, n_decoded - 1);
 
-        if (llama_decode(ctx, decoder_batch) != 0) {
+        if (llama_process(ctx, LLAMA_PROCESS_TYPE_DECODE, batch) != 0) {
             fprintf(stderr, "Decoding failed\n");
             break;
         }
@@ -854,6 +907,7 @@ int main() {
 
     printf("\n");
 
+    llama_batch_ext_free(batch);
     llama_sampler_free(sampler);
     llama_free(ctx);
     llama_model_free(model);
@@ -983,8 +1037,11 @@ int main() {
     llama_token tokens[2048];
     int n_tokens = llama_tokenize(vocab, prompt, strlen(prompt), tokens, 2048, true, false);
 
-    struct llama_batch batch = llama_batch_get_one(tokens, n_tokens);
-    llama_decode(ctx, batch);
+    struct llama_batch_ext * batch = llama_batch_ext_init(ctx);   // batch_fill() from section 0
+    llama_pos n_past = 0;
+    batch_fill(batch, tokens, n_tokens, 0, n_past);
+    if (llama_process(ctx, LLAMA_PROCESS_TYPE_DECODE, batch) != 0) return 1;
+    n_past += n_tokens;
 
     printf("%s", prompt);
     for (int i = 0; i < 200; i++) {
@@ -998,11 +1055,12 @@ int main() {
             fflush(stdout);
         }
 
-        batch = llama_batch_get_one(&new_token, 1);
-        llama_decode(ctx, batch);
+        batch_fill(batch, &new_token, 1, 0, n_past++);
+        if (llama_process(ctx, LLAMA_PROCESS_TYPE_DECODE, batch) != 0) break;
     }
     printf("\n");
 
+    llama_batch_ext_free(batch);
     llama_sampler_free(sampler);
     llama_free(ctx);
     llama_model_free(model);
@@ -1046,17 +1104,10 @@ int main() {
     llama_token alice_tokens[256];
     int n_alice = llama_tokenize(vocab, alice_msg, strlen(alice_msg), alice_tokens, 256, true, false);
 
-    // Process Alice's sequence
-    struct llama_batch batch = llama_batch_init(256, 0, 1);
-    for (int i = 0; i < n_alice; i++) {
-        batch.token[batch.n_tokens] = alice_tokens[i];
-        batch.pos[batch.n_tokens] = i;
-        batch.n_seq_id[batch.n_tokens] = 1;
-        batch.seq_id[batch.n_tokens][0] = 0;  // sequence 0
-        batch.logits[batch.n_tokens] = (i == n_alice - 1);
-        batch.n_tokens++;
-    }
-    llama_decode(ctx, batch);
+    // Process Alice's sequence (seq 0, positions 0..n_alice-1; batch_fill() from section 0)
+    struct llama_batch_ext * batch = llama_batch_ext_init(ctx);
+    batch_fill(batch, alice_tokens, n_alice, /*seq_id*/ 0, /*pos0*/ 0);
+    llama_process(ctx, LLAMA_PROCESS_TYPE_DECODE, batch);
 
     // Save Alice's sequence state to file
     printf("Saving Alice's conversation state...\n");
@@ -1077,7 +1128,7 @@ int main() {
     );
     printf("Loaded %zu bytes, %zu tokens\n", loaded_bytes, restored_count);
 
-    llama_batch_free(batch);
+    llama_batch_ext_free(batch);
     llama_free(ctx);
     llama_model_free(model);
     llama_backend_free();
@@ -1108,7 +1159,7 @@ void handle_model(struct llama_model * model) {
         printf("✓ Encoder-decoder model (T5/BART/Flan-T5)\n");
         llama_token decoder_start = llama_model_decoder_start_token(model);
         printf("  Decoder start token: %d\n", decoder_start);
-        printf("  Usage: Use llama_encode() for input, llama_decode() for generation\n\n");
+        printf("  Usage: llama_process(ENCODE) for input, llama_process(DECODE) for generation\n\n");
 
     } else if (llama_model_is_recurrent(model)) {
         printf("✓ Recurrent model (Mamba/RWKV)\n");
@@ -1241,6 +1292,8 @@ int main(int argc, char ** argv) {
     llama_sampler_chain_add(sampler, llama_sampler_init_temp(0.8f));
     llama_sampler_chain_add(sampler, llama_sampler_init_dist(LLAMA_DEFAULT_SEED));
 
+    llama_batch_ext * batch = llama_batch_ext_init(ctx);   // capacity = n_batch (= n_ctx here)
+
     std::vector<llama_chat_message> messages;
     std::vector<char> formatted_prompt(n_ctx);
     int prev_formatted_len = 0;
@@ -1312,16 +1365,19 @@ int main(int argc, char ** argv) {
         printf("\033[33mAssistant> \033[0m");
         std::string response;
 
-        llama_batch batch = llama_batch_get_one(tokens.data(), tokens.size());
+        // Pending input: the new prompt tokens first, then one sampled token per step
+        std::vector<llama_token> pending = tokens;
 
         while (true) {
-            int n_ctx_used = llama_memory_seq_pos_max(mem, 0) + 1;
-            if (n_ctx_used + batch.n_tokens > n_ctx) {
+            int n_ctx_used = llama_memory_seq_pos_max(mem, 0) + 1;   // == n_past for seq 0
+            if (n_ctx_used + (int) pending.size() > n_ctx) {
                 printf("\n\033[31mContext size exceeded!\033[0m\n");
                 goto cleanup;
             }
 
-            if (llama_decode(ctx, batch) != 0) {
+            // batch_fill() from section 0; positions continue after the cached history
+            if (batch_fill(batch, pending.data(), (int32_t) pending.size(), 0, n_ctx_used) < 0 ||
+                llama_process(ctx, LLAMA_PROCESS_TYPE_DECODE, batch) != 0) {
                 fprintf(stderr, "Failed to decode\n");
                 goto cleanup;
             }
@@ -1339,7 +1395,7 @@ int main(int argc, char ** argv) {
             fflush(stdout);
             response += piece;
 
-            batch = llama_batch_get_one(&new_token, 1);
+            pending.assign(1, new_token);
         }
 
         printf("\n\033[0m\n");
@@ -1361,6 +1417,7 @@ cleanup:
         free(const_cast<char *>(msg.content));
     }
 
+    llama_batch_ext_free(batch);
     llama_sampler_free(sampler);
     llama_free(ctx);
     llama_model_free(model);
@@ -1387,11 +1444,13 @@ Stream tokens as they're generated, useful for real-time applications and server
 #include <string>
 #include <vector>
 #include <chrono>
+#include <cstring>
 
 typedef void (*token_callback_t)(const char * text, int length, void * user_data);
 
 struct streaming_context {
     llama_context * ctx;
+    llama_batch_ext * batch;   // reusable batch from llama_batch_ext_init(ctx)
     llama_sampler * sampler;
     const llama_vocab * vocab;
     token_callback_t callback;
@@ -1411,11 +1470,15 @@ void generate_streaming(
     std::vector<llama_token> tokens(n);
     llama_tokenize(vocab, prompt, strlen(prompt), tokens.data(), tokens.size(), true, true);
 
-    llama_batch batch = llama_batch_get_one(tokens.data(), tokens.size());
-    if (llama_decode(ctx, batch) != 0) {
+    // batch_fill() from section 0; the caller clears memory between prompts, so positions start at 0
+    llama_batch_ext * batch = stream_ctx->batch;
+    llama_pos n_past = 0;
+    if (batch_fill(batch, tokens.data(), (int32_t) tokens.size(), 0, n_past) < 0 ||
+        llama_process(ctx, LLAMA_PROCESS_TYPE_DECODE, batch) != 0) {
         fprintf(stderr, "Failed to decode prompt\n");
         return;
     }
+    n_past += (llama_pos) tokens.size();
 
     auto start_time = std::chrono::high_resolution_clock::now();
     int n_generated = 0;
@@ -1437,8 +1500,8 @@ void generate_streaming(
 
         n_generated++;
 
-        batch = llama_batch_get_one(&token, 1);
-        if (llama_decode(ctx, batch) != 0) {
+        batch_fill(batch, &token, 1, 0, n_past++);
+        if (llama_process(ctx, LLAMA_PROCESS_TYPE_DECODE, batch) != 0) {
             break;
         }
     }
@@ -1447,7 +1510,7 @@ void generate_streaming(
     auto duration = std::chrono::duration_cast<std::chrono::milliseconds>(end_time - start_time);
 
     fprintf(stderr, "\n[Generated %d tokens in %lld ms, %.2f tokens/s]\n",
-            n_generated, duration.count(),
+            n_generated, (long long) duration.count(),
             n_generated * 1000.0 / duration.count());
 }
 
@@ -1493,8 +1556,11 @@ int main(int argc, char ** argv) {
     printf("Prompt: %s\n\n", prompt);
     printf("Streaming output:\n");
 
+    llama_batch_ext * batch = llama_batch_ext_init(ctx);
+
     streaming_context stream_ctx = {
         ctx,
+        batch,
         sampler,
         llama_model_get_vocab(model),
         print_token,
@@ -1518,6 +1584,7 @@ int main(int argc, char ** argv) {
 
     printf("\nCaptured text (%zu bytes): %s\n", captured.size(), captured.c_str());
 
+    llama_batch_ext_free(batch);
     llama_sampler_free(sampler);
     llama_free(ctx);
     llama_model_free(model);
@@ -1536,7 +1603,7 @@ int main(int argc, char ** argv) {
 
 ## 16. Extended Batch API (llama_process)
 
-Prompt decode + greedy generation with the b11284+ extended batch API. Positions are **never** auto-assigned: call `llama_batch_ext_set_pos()` for every entry. Outputs are off unless requested with `llama_batch_ext_set_output_logits()`.
+Prompt decode + greedy generation written out without the section-0 helper, showing each `llama_batch_ext` call. Positions are **never** auto-assigned: call `llama_batch_ext_set_pos()` for every entry. Outputs are off unless requested with `llama_batch_ext_set_output_logits()`.
 
 ```c
 #include "llama.h"
@@ -1572,7 +1639,7 @@ int main() {
     }
     llama_batch_ext_set_output_logits(batch, idx, true);
 
-    if (llama_process(ctx, LLAMA_PROCESS_TYPE_DECODE, batch) != 0) { // same return codes as llama_decode()
+    if (llama_process(ctx, LLAMA_PROCESS_TYPE_DECODE, batch) != 0) { // 0 ok, 1 no KV slot, 2 aborted, <0 error
         fprintf(stderr, "llama_process failed\n");
         return 1;
     }

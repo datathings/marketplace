@@ -77,6 +77,12 @@ int32_t llama_model_n_swa(const struct llama_model * model);
 ```
 Get the sliding window attention size.
 
+### llama_model_n_layer_swa
+```c
+int32_t llama_model_n_layer_swa(const struct llama_model * model);
+```
+**New in b13151.** Number of layers that use sliding-window attention (0 for models without SWA). Compare with `llama_model_n_layer()` to see how many layers are full-attention.
+
 ### llama_model_rope_freq_scale_train
 ```c
 float llama_model_rope_freq_scale_train(const struct llama_model * model);
@@ -160,6 +166,13 @@ int32_t llama_model_meta_val_str_by_index(
 ```
 Get metadata value as a string by index.
 
+### llama_model_meta_arr_n / llama_model_meta_arr_str
+```c
+int32_t      llama_model_meta_arr_n  (const struct llama_model * model, const char * key);
+const char * llama_model_meta_arr_str(const struct llama_model * model, const char * key, int32_t i);
+```
+**New in b13151.** Read GGUF metadata *arrays of strings*. `_arr_n` returns the element count, or `-1` if there is no such array; `_arr_str` returns element `i` (owned by the model — do not free) or NULL if not found / out of range. Currently only the keys `tokenizer.tts_dicts` and `tokenizer.tts_dict.*` (TTS G2P dictionaries, e.g. Kokoro) are supported.
+
 ### llama_model_desc
 ```c
 int32_t llama_model_desc(
@@ -197,13 +210,13 @@ Get the total number of parameters in the model.
 ```c
 bool llama_model_has_encoder(const struct llama_model * model);
 ```
-Returns true if the model contains an encoder that requires `llama_encode()` call.
+Returns true if the model contains an encoder: process input with `llama_process(ctx, LLAMA_PROCESS_TYPE_ENCODE, batch)` first.
 
 ### llama_model_has_decoder
 ```c
 bool llama_model_has_decoder(const struct llama_model * model);
 ```
-Returns true if the model contains a decoder that requires `llama_decode()` call.
+Returns true if the model contains a decoder (processed with `llama_process(ctx, LLAMA_PROCESS_TYPE_DECODE, batch)`).
 
 ### llama_model_decoder_start_token
 ```c
@@ -236,6 +249,41 @@ const char * llama_model_chat_template(
     const char * name);
 ```
 Get the default chat template. Returns NULL if not available. If `name` is NULL, returns the default chat template.
+
+---
+
+## Speculative Draft Model Queries (b13151+)
+
+Queries for NextN / DFlash speculative-decoding draft models. All `[EXPERIMENTAL]`-grade: mainly used by llama.cpp's own speculative driver.
+
+```c
+enum llama_dflash_variant {
+    LLAMA_DFLASH_VARIANT_NONE     = -1, // not a DFlash draft model
+    LLAMA_DFLASH_VARIANT_DFLASH   = 0,
+    LLAMA_DFLASH_VARIANT_DFLASH2  = 1,
+    LLAMA_DFLASH_VARIANT_DSPARK   = 2,
+    LLAMA_DFLASH_VARIANT_LILICORR = 3,
+};
+```
+
+### llama_model_dflash_variant
+```c
+enum llama_dflash_variant llama_model_dflash_variant(const struct llama_model * model);
+```
+The DFlash variant the loader picked from the draft model's head; `LLAMA_DFLASH_VARIANT_NONE` for non-DFlash models.
+
+### llama_model_dflash_selector_top_k
+```c
+int32_t llama_model_dflash_selector_top_k(const struct llama_model * model);
+```
+DFlash2 selector: number of candidate tokens the draft keeps per block position (the packed lattice also holds the `top_k x top_k` pairwise transition scores). `0` if the model has no selector head.
+
+### llama_model_target_layer_ids / llama_model_target_layer_ids_n
+```c
+const int32_t * llama_model_target_layer_ids  (const struct llama_model * model);
+uint32_t        llama_model_target_layer_ids_n(const struct llama_model * model);
+```
+Called on the *draft* model (EAGLE3 / DFlash): indices (and count) of the target-model layers whose hidden states the draft consumes. On the target context enable each id `< llama_model_n_layer(target)` with `llama_set_embeddings_layer_inp(ctx_tgt, id, true)`; an id equal to `n_layer` means the final hidden state — enable it with `llama_set_embeddings_nextn()` (see [api-inference.md](api-inference.md#nextn--speculative-decoding-api-b13151)).
 
 ---
 
