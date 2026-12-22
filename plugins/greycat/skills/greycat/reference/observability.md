@@ -61,7 +61,8 @@ With `task` in `GREYCAT_METRICS`, every task -- RPC calls, calls with a `task` h
 - `wait`, `exec`, `run`, `suspended`, `commit` -- time queued before a worker first picked it up; from then to the end; actually on a worker; parked in `await`; and committing.
 - `awaits`, `jobs`, `fusion_conflicts` -- `await` suspensions, the jobs they spawned, and jobs whose transaction could not be merged.
 - `catches` -- exceptions that reached a `catch`.
-- `read_bytes` / `read_hits` / `read_wasted` and `write_bytes` / `write_hits` -- store zone traffic.
+- `read_bytes` / `read_hits` / `read_wasted` and `write_bytes` / `write_hits` -- store zone traffic. The reads count those the IO threads ran ahead of the task's walks over nodes (`--io_threads`), and `read_wasted` the bytes read and not used, blocks the block cache already held included.
+- `write_wait` -- part of `run` spent waiting for its own zone writes, which writer threads run while the task goes on (`--io_threads`, see [cli.md](cli.md#common-options)): two of its writes still being written or no free write slot, a commit or `await` (which writes its last batch itself), or a read of a block still being written. A large `write_wait` means the disk is slower than the task. `null` with `--io_threads=0`.
 - `dirty_blocks`, `dirty_evictions` -- distinct blocks in the committed transaction (the size of the commit), and dirty blocks the object cache had to write out before the commit to stay within budget. A non-zero `dirty_evictions` means memory is missing for the task. (`write_hits` counts batched zone writes, not blocks.)
 - `cache_bytes` / `cache_hits` -- blocks served from the zones' binary cache instead of disk.
 - `cache_misses`, `cache_evictions` -- blocks the object cache had to load, and blocks it evicted to stay within budget (non-zero: the budget is too small for the task).

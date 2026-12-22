@@ -135,6 +135,17 @@ A key naming no parameter is ignored, which is what keeps `?authorization=<token
 other non-binding query strings as harmless as they have always been — and is why they do
 not trip the conflict above.
 
+A JSON array body, and the `params` array of a JSON-RPC call, bind their values to the
+parameters in order, the receiver of a method first. The array may end before trailing nullable
+parameters, which then bind `null`: `["a", true]` calls `fn f(a: String, b: bool, c: bool?)`
+with `c` null. An array that leaves out a non-nullable parameter, or holds a value too many,
+answers `400`.
+
+A function of one parameter also takes the whole body as the value of that parameter, when the
+body does not bind as its list of arguments or as an object of named arguments: `[1, 2]` calls
+`fn f(xs: Array<int>)` as `[[1, 2]]` does, and `{"x": 1, "y": 2}` calls `fn g(p: Point)` as
+`{"p": {"x": 1, "y": 2}}` does.
+
 A JSON object reads as the type declared where it lands, and a `"_type"` field in it is ignored.
 Where that type is abstract or `any` (a parameter, a field, an element of a collection), `"_type"`
 names the type the object reads as: `{"_type":"api::Circle","radius":2}` is an `api::Circle`. A
@@ -147,6 +158,18 @@ A function taking a `runtime::HttpRequest` binds neither: it reads both from the
 Refusing the both-at-once case is deliberate. The two sources can disagree, and any
 precedence rule silently discards half of what the caller sent; that failure is invisible
 from the outside, where an error is not.
+
+### `time` and `duration` in a call
+
+| Type | Answer | Argument |
+| --- | --- | --- |
+| `time` | ISO 8601 text, `"2026-12-11T16:22:16.965507Z"` | the same text, or a number of **microseconds** since 1970 |
+| `duration` | number of **microseconds** | the same number, or a text such as `"10min"` |
+
+This holds whatever the `@format` of a field says, for path-RPC, JSON-RPC, MCP tools, task results and
+`greycat call`. The `@format` is for files and texts ([annotations.md](annotations.md#formatunit)). To answer a
+client that wants another form, return a `runtime::HttpResponse` whose body is `Json::to_string(value)`, which
+applies the `@format`, or declare an `int` and fill it with `t.to(DurationUnit::seconds)`.
 
 ## Calling a method on an instance
 

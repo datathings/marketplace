@@ -121,6 +121,9 @@ fn mcp_initialize(params: McpInitializeParams): McpInitializeResult {}
 
 A function with `@expose` is reachable from outside the runtime, even if no other code calls it.
 
+An exposed function cannot be generic, nor can an exposed `static` function name a generic parameter of its type: no
+request gives the type, so both are compile errors. Write the type out, as in `fn wrap(x: any?): Array`.
+
 Its arguments bind from the request body or query and its result is written as JSON or GCB. A function that reads the
 raw request takes a `runtime::HttpRequest`, and one that sets its own status, headers, content type or text body
 returns a `runtime::HttpResponse`: see [http.md](http.md#reading-the-request-writing-the-response).
@@ -265,27 +268,32 @@ A `@volatile` value cannot be stored anywhere in the graph: as a value of `node<
 
 ### `@format(unit)`
 
-Serialization hint for `duration` / `time` attributes. Three forms:
+How a `time` or a `duration` attribute is written to a JSON or CSV file or text, and read back: `JsonWriter`, `JsonReader`, `Json::to_string`, `Json<T>::parse`, `CsvWriter`, `CsvReader`, streams, and the JSON bodies the HTTP client sends.
 
-**Enum form** — encode in a given unit instead of the default (microseconds):
+**A call ignores it**, in its arguments and in its answer, so a client never depends on the `@format` of a field: see [http.md](http.md#time-and-duration-in-a-call). GCB ignores it too, and carries exact microseconds.
+
+| `@format` | `time` | `duration` |
+| --- | --- | --- |
+| none | ISO 8601 text, `"2026-12-11T15:24:26.820887Z"` | number of microseconds |
+| `@format(DurationUnit::seconds)`, or any other unit | number of seconds since 1970 | number of seconds |
+| `@format("%d/%m/%Y")` | text in that strftime pattern | compile error |
 
 ```gcl
+@volatile
 type Config {
+    created: time;                            // "2026-12-11T15:24:26Z"
+    @format(DurationUnit::seconds)
+    expires: time;                            // 1797089066
+    @format("%d/%m/%Y")
+    day: time;                                // "11/12/2026"
     @format(DurationUnit::milliseconds)
-    ttl: duration;
-    // JSON output: {"ttl": 1000} instead of {"ttl": 1000000}
+    ttl: duration;                            // 1500
 }
 ```
 
-**String form** — strftime pattern used by `CsvReader<T>` when parsing date columns:
+A number keeps whole units only: with `DurationUnit::seconds`, `1.9s` is written `1`. Pick a smaller unit when the rest matters.
 
-```gcl
-type Row {
-    @format("%d/%m/%y %H:%M") t: time;
-}
-```
-
-**String + time zone form** - the pattern, plus the time zone the CSV column is read and written in:
+A pattern takes the time zone it is written in as a second argument:
 
 ```gcl
 type Row {
@@ -293,7 +301,7 @@ type Row {
 }
 ```
 
-Without `@format` on a `time` field, CSV parsing defaults to ISO 8601 / epoch milliseconds. Used on stdlib types like `McpTask.pollInterval`.
+On the way in, a number is in the unit of the field, and a `time` field without a pattern also reads an ISO 8601 text. Without a unit, JSON and CSV read an integer in epoch **microseconds** as everywhere else. `JsonReader.time_unit` and `CsvFormat.time_unit` change the unit of a whole file ([stdlib.md](stdlib.md#reading-epoch-timestamps)), and a unit named by `@format` wins over them.
 
 ### `@precision(step)`
 

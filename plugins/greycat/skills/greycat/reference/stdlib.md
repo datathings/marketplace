@@ -6,7 +6,7 @@ The stdlib ships under `lib/std/` (split into `core.gcl`, `io.gcl`, `runtime.gcl
 
 - Collections (Array, Map, Set, Tuple, Table, Buffer)
 - Util collections (Queue, Stack, SlidingWindow, TimeWindow)
-- Node tags: see [nodes.md](nodes.md)
+- Node tags: see [nodes.md](nodes.md) and [node-sets.md](node-sets.md)
 - Time and duration
 - Geographic types (geo, GeoBox, GeoCircle, GeoPoly)
 - IO (Reader / Writer, Json, Csv)
@@ -124,7 +124,7 @@ b.clear();
 
 ## Util collections
 
-From `lib/std/util.gcl`. Memory-only — these are not graph-persisted; for persisted equivalents use the node tags of [nodes.md](nodes.md).
+From `lib/std/util.gcl`. Memory-only — these are not graph-persisted; for persisted equivalents use the node tags of [nodes.md](nodes.md) and [node-sets.md](node-sets.md).
 
 ### Queue<T>
 
@@ -179,8 +179,8 @@ w.min();   w.max();               // each returns Tuple<time, T>?
 
 ## Node tags (graph-persisted)
 
-The node types (`node`, `nodeTime`, `nodeList`, `nodeIndex`, `nodeSet`, `nodeIndexSet`, `nodeTimeSet`, `nodeGeo`,
-`nodeGeoSet`) and their sampling are in [nodes.md](nodes.md).
+`node`, `nodeTime`, `nodeList`, `nodeIndex` and `nodeGeo`, and the sampling of every node type, are in
+[nodes.md](nodes.md). `nodeSet`, `nodeIndexSet`, `nodeTimeSet` and `nodeGeoSet` are in [node-sets.md](node-sets.md).
 
 ## Time and duration
 
@@ -251,7 +251,7 @@ duration::parse("1hour_30min");    // 1hour30min
 duration::parse("90");             // 90us
 ```
 
-Typed JSON and `CsvReader` read a `duration` from such a String as well (`{"ttl":"10min"}`, a `10min` cell). A number is in the unit of the field's `@format`, microseconds without one.
+Typed JSON and `CsvReader` read a `duration` from such a String as well (`{"ttl":"10min"}`, a `10min` cell). A number is in the unit of the field's `@format`, microseconds without one and in the arguments of a call.
 
 ### Enums
 
@@ -421,10 +421,25 @@ while (reader.can_read()) {
 **Common CSV pitfalls:**
 
 - `CsvFormat.separator` is `char?` (one byte) — write `','`, not `","`. Same for `string_delimiter`, `decimal_separator`, `thousands_separator`.
-- Without `@format` on a `time` field, parsing falls back to ISO 8601 / epoch-ms. Mismatched formats throw at parse time.
+- Without `@format` on a `time` field, a cell is an ISO 8601 text or an integer in epoch microseconds (see [below](#reading-epoch-timestamps)). Mismatched formats throw at parse time.
+- `CsvWriter` writes a `time` as `JsonWriter` does: ISO 8601, a number when its `@format` names a unit, a text in its pattern ([annotations.md](annotations.md#formatunit)). `CsvFormat.format` is the pattern of the fields without a `@format`.
 - `geo` is two columns wide (lat then lng). Account for that when matching column order.
 - A greedy `Array<U>` field MUST be the last attribute — there's no way to delimit where it stops otherwise.
 - Into a nullable column, an unquoted cell that is empty, blank or `null` (any case) reads as `null`, even with `trim: false`; quoted, it is the text. `CsvWriter` quotes such Strings, so its own files round-trip `""`, `" "` and `"null"`.
+
+### Reading epoch timestamps
+
+An integer read as a `time` from JSON or CSV is in **microseconds**: a field, an `Array` element, a function argument of a call. Data from JavaScript (`Date.now()`) or Java is in milliseconds, and reads as a date of January 1970 without an error. Name the unit for a whole file with `time_unit`, or for one field with `@format(DurationUnit::...)`, which wins over it:
+
+```gcl
+var rows = CsvReader<Reading> {
+    path: "data.csv",
+    format: CsvFormat { time_unit: DurationUnit::milliseconds },
+};
+var docs = JsonReader<Event> { path: "events.ndjson", time_unit: DurationUnit::milliseconds };
+```
+
+`time_unit` leaves a `duration` in microseconds. `Json<T>::parse` has no such option: use `@format` on the field. The arguments of a call ignore both ([http.md](http.md#time-and-duration-in-a-call)): take an `int` and call `time::new(v, DurationUnit::milliseconds)`.
 
 ## Networking
 
@@ -540,6 +555,10 @@ Scheduler::add(my_fn, FixedPeriodicity { every: 5min }, null);
 Scheduler::list();
 Scheduler::activate(my_fn);    Scheduler::deactivate(my_fn);
 ```
+
+A child starts with no signal blocked, so `SIGTERM` stops it, as it does a program a shell starts. `code` is the exit
+code of the child, or 128 plus the signal that ended it, as a shell gives it: `kill()` sends `SIGKILL`, so a killed
+child answers 137, and one stopped by `SIGTERM` 143. `exec` fails with that code too (`exec failed with exit code 143`).
 
 A `ChildProcess` kept in a node and read back by a later task, passed to a job, or held in a local across an `await`,
 holds only its `pid`. While that process is a child of the server, `kill()` kills it, or reaps it when it had ended, and

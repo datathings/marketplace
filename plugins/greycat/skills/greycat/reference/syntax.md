@@ -170,6 +170,7 @@ for (t, v in series[from..to]) { ... }          // range slice
 
 try { ... } catch (e) { ... }
 try { ... } catch { ... }                       // catch ident is optional
+try { ... } catch (e) { throw e; }              // a NEW Error, message = e serialized (message + frames): idioms.md#errors-throw-and-catch
 
 at (time_value) { ... }                         // changes the scope `time::current()`, nodeTime resolve against the current time by default
 ```

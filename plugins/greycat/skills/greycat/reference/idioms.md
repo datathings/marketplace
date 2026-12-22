@@ -14,6 +14,7 @@ The patterns that keep GreyCat code correct, and the mistakes that an agent fami
 - Casting safely with `is` then `as`
 - HTTP / `@expose` patterns
 - Time-series patterns
+- Errors: `throw` and `catch`
 - Tests with `Assert`
 
 ## The big "do not write this" list
@@ -38,6 +39,7 @@ The patterns that keep GreyCat code correct, and the mistakes that an agent fami
 | `} ;` after a fn body                               | `}` (no trailing semicolon)                        | Lint flags this.                                              |
 | `private inside_only: int;` thinking "Java private" | See `reference/annotations.md` § `private`         | `private` ≠ hidden.                                           |
 | `idx.set(k, n)` where `n = idx.get(k)`              | mutate `n`'s fields in place; `set` only NEW nodes | Re-attaching a live node throws "object is already attached". |
+| expecting `throw e` to pass `e` on unchanged        | `throw e`: the message is `e` serialized           | Keeps its origin: see [Errors](#errors-throw-and-catch).      |
 
 ## Member access — when to use `.` vs `->` vs `::`
 
@@ -97,13 +99,14 @@ var grid = [[1, 2], [3, 4]];  // Array<Array<int>>  (inferred when no `null`)
 var empty = Array<float> {};  // empty: must construct explicitly — no element to infer from
 ```
 
-**Caveat — annotation enforcement on `var`.** The runtime drops the type decorator on `var` declarations, so a mismatched annotation like `var x: Array<int> = ["a"];` is not rejected at runtime; only `greycat lint` catches it. To get reliable type checking on collections, prefer **function parameters** (where the lang always enforces):
+A slot of a declared type gives the literal its type, and each element must fit it:
 
 ```gcl
 fn take_ints(_: Array<int>) {}
 
-take_ints([1, 2, 3]);         // OK
-take_ints([1, "x"]);          // lang ERROR — literal infers as Array<any?>, not Array<int>
+var ys: Array<float?> = [1.5]; // Array<float?>
+take_ints([1, 2, 3]);          // OK
+take_ints([1, "x"]);           // ERROR: "x" is no int
 ```
 
 ### Tuple literal
@@ -426,6 +429,32 @@ fn bump(idx: nodeIndex<String, Counter>, k: String) {
 Re-setting a fetched node never fails on the first attach nor on a fresh-process
 `get`->`set` (the node loads detached), so the error stays hidden until the node is
 resident in a long-running server: it surfaces in production, not one-shot local runs.
+
+## Errors: `throw` and `catch`
+
+`throw` of a value raises an `Error` whose `message` is the text of that value, with the frames of where it was
+raised. A caught `Error` is no exception: `throw e` raises a **new** `Error` whose `message` is `e` serialized as a
+String, its message and the frames where it was raised included (`Error{message:"not_found: item",stack:...}`), and
+whose own frames are those of the `throw e`. This is the intended behaviour: whoever catches it sees where the error
+started and where it was thrown again. There is no rethrow that passes `e` on unchanged.
+
+```gcl
+fn fail() {
+    throw "not_found: item";
+}
+
+fn load() {
+    try {
+        fail();
+    } catch (e) {
+        info("load failed: ${e.message}");
+        throw e; // message: Error{message:"not_found: item",stack:...}, the frames of fail() included
+    }
+}
+```
+
+A caller that compares the message with a text expects that serialized form. Throwing `e.message` instead passes the
+text alone, without the frames where the error started.
 
 ## Tests with `Assert`
 

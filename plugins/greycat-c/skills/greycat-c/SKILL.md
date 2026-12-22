@@ -1,11 +1,11 @@
 ---
 name: greycat-c
-description: "GreyCat C API and GCL Standard Library reference. Use for: (1) Native C development with gc_machine_t context, tensors, objects, memory management, crypto, I/O; (2) GCL Standard Library modules - std::core (Date/Time/Tuple/nodes/Tensor/geospatial types), std::runtime (Scheduler/Task/Logger/World/Identity/Security/System/HttpRequest/OpenAPI/MCP), std::io (CSV/JSON/HTTP/Email/FileWalker/Stream), std::util (Queue/Stack/SlidingWindow/TimeWindow/Gaussian/Histogram/Quantizers/Random/Uuid/Crypto); (3) Plugin development patterns - lifecycle hooks, type configuration, nativegen, module-level and type-level function linking, global state, thread safety, conditional logging. Keywords: GreyCat, GCL, native functions, tensors, task automation, scheduler, plugin development."
+description: "GreyCat C API and GCL Standard Library reference. Use for: (1) Native C development with gc_machine_t context, tensors, objects, memory management, crypto, I/O; (2) GCL Standard Library modules - std::core (Date/Time/Tuple/nodes/Tensor/geospatial types), std::runtime (Scheduler/Task/Logger/World/Identity/Security/System/HttpRequest/OpenAPI/MCP), std::io (CSV/JSON/Email/FileWalker/Stream), std::util (Queue/Stack/SlidingWindow/TimeWindow/Gaussian/Histogram/Quantizers/Random/Uuid/Crypto); (3) Plugin development patterns - lifecycle hooks, type configuration, nativegen, module-level and type-level function linking, global state, thread safety, conditional logging. Keywords: GreyCat, GCL, native functions, tensors, task automation, scheduler, plugin development."
 ---
 
 # GreyCat SDK - C API, Standard Library & Plugin Development
 
-Comprehensive reference for GreyCat native development (C API), the GCL Standard Library, and plugin development patterns. Tracks SDK **9.0** (headers re-verified 2026-12-10 against upstream `270b34068`).
+Comprehensive reference for GreyCat native development (C API), the GCL Standard Library, and plugin development patterns. Tracks SDK **9.0** (headers re-verified 2026-12-22 against upstream `57512d579`).
 
 ## Changes since 8.4
 
@@ -23,6 +23,8 @@ Comprehensive reference for GreyCat native development (C API), the GCL Standard
 
 **Since `9bafd68ea` (rebuild plugins):** **generics are covariant** — `gc_type_desc__generic_arg_fits` now accepts a subtype argument (`Array<Sub>` fits `Array<Base>` / `Array<Sub?>`, never the reverse; was exact match), via new `gc_type_desc__generic_arg_is_subtype` and `gc_program_type__fits`; new `gc_program_function__declared_return` (debug return check) beside the narrowed `__trusted_return`; `g1`/`g2` getters return 0 on a bare generic definition. Opcode `push_node_g` (131, `GC_PROGRAM_OPCODE_LAST`, `GC_PROGRAM_PUSH_NODE_G_VALUE`), `gc_program_check_pops_low_bit` 8, `gc_program_check_operand_generic_node` 22. **Values are stored in columns**: new `gc/column.h` (not in `greycat.h`; `gc_column__*` int/float codecs, `gc_compressor__*`) — GCB/slot decoders must read `Array`/`Table` values written as columns. `gc_object__release_saved`, `gc_object__is_plain_type`; `fma` in `gc/math.h`; `gc_dtz_time__parse_format` rejects trailing non-whitespace.
 
+**Since `270b34068` (rebuild plugins — struct layouts changed):** `gc_object_type_t` gained the `bytes` callback (`gc_object_type_bytes_t`, before `type`; shifts every `gc_program_type_t` field), `gc_block_t` lost `cmp_deep_size` / `cmp_start` / `cmp_len` / `cmp_level` / `cmp_with_values`, was reordered and gained `bytes`; `gc_program_generic_type_t.callee`; opcodes 132-135 (`load_fn_g`, `is_g`, `cast_g`, `ret_none` = `GC_PROGRAM_OPCODE_LAST`; format version still 4); env option `gc_env_options__io_threads` appended. **Silent behaviour changes:** `gc_buffer_options_t.field_format` — a buffer with only `options.json` now ignores a field's `@format`; `gc_program_type_field_format_t.has_unit` — `unit` defaults to microseconds for `time` too (was ms). `bin/greycat` exports only `gc_*` (+ jemalloc on Linux); lib stop hooks run before the host is freed. **Stdlib:** `nodeTimeSet` / `nodeGeoSet` `removeAllAt` → `removeKey`, new `addKey` (empty sets) and `containsKey` on every keyed node, exact-key reads of the set nodes return null when the key is absent; null is never a `nodeIndex` / `nodeIndexSet` key; integers read as `time` from JSON/CSV are µs (`time_unit`); calls ignore `@format`; `McpTask` ttl / pollInterval are `int` ms; `type::of(node)` keeps its type arguments; `TaskMetric.write_wait`.
+
 **Stdlib (breaking):** `Task::header/headers/uri/body` + `@raw` removed → an `@expose`d fn takes `runtime::HttpRequest` (only param) / returns `runtime::HttpResponse`; `nodeList` is positional (`set` removed, `remove` shifts); grants are per permission (`IdentityGrantType` + `Identity.grants` removed; `grant/revoke(name, target, permission): bool`, `grant_permission`, `has_grant`; new permissions `files:read`/`files:write`/`tasks:read`/`tasks:cancel`); `License` / `LicenseType` / `RuntimeInfo.license` / `ErrorCode` removed; `Tensor.scale(value, inPlace: bool)`; `System::exec` returns stdout+stderr. **New:** `nodeSet<V>`, `nodeIndexSet<K, V>`, `nodeTimeSet<T>` / `nodeGeoSet<T>` (a set of values per time / per point), `Identity::sign_in(id, ttl)`, `Task::result(id)`, `Task.worker_id` / `.jobs`, `Identity::tokens` / `revoke_token(s)` / `IdentityToken`, `Runtime::program()`, `Tensor.mean/min/max`, `GeoBox.crosses_antimeridian/lobes`; task folders under `gcdata/tasks/<id>/` (`File::workingDir()`, kept `--task_retention`). Details: [standard_library.md](references/standard_library.md).
 
 ## Key Considerations
@@ -39,6 +41,8 @@ Comprehensive reference for GreyCat native development (C API), the GCL Standard
 - **Tensors.** `gc_tensor_t` / `gc_tensor_descriptor_t` (`descriptor.type` is a `gc_tensor_type_t`); `data` survives a reshape to zero elements — test `descriptor.size`. A tensor over caller-owned data (`gc_machine__init_tensor` + proxy) must not be re-shaped. See [api_collections.md](references/api_collections.md).
 - **Streams (`gc/stream.h`, not in `greycat.h`).** Appends only fill a buffer (flushed by size / step / reader / clean shutdown); call `gc_stream__flush` before persisting a drain offset.
 - **Generic args are covariant (since `270b34068`).** A native that checks `Array<T>` / `Map<K,V>` arguments must not assume an exact match: use `gc_type_desc__generic_arg_fits` / `gc_program_type__fits`, and check writes against the value's own specialization.
+- **`@format` in JSON output (since `57512d579`).** To write what `Json::to_string` writes, call `gc_buffer__add_slot_as_json` or set both `options.json` and `options.field_format`; `options.json` alone writes what an RPC answer does. Read `gc_program_type_field_format_t.unit` only with `has_unit`.
+- **Embedded libraries are not exported (since `57512d579`).** Link or vendor your own LMDB / miniz / utf8proc; only `gc_*` (and the allocator on Linux) resolve from `bin/greycat`.
 - **Map keys.** `gc_map__set` stores object keys uncopied; keys hash with `gc_slot__hash` and compare with `gc__deep_equals` (`int` and `float` of equal value are one key).
 
 ## Contents
@@ -124,7 +128,7 @@ The C API reference is split by domain — each file below is linked directly (o
 
 - **std::core** - Fundamental types (Date, Time, Duration, Tuple, Error, nodes incl. nodeSet / nodeIndexSet / nodeTimeSet / nodeGeoSet, Tensor, geospatial types, enumerations)
 - **std::runtime** - Scheduler, Task, Job, Logger, Identity/Security (per-permission grants, tokens), System, ChildProcess, raw HTTP (`runtime::HttpRequest` / `HttpResponse`), Worlds, OpenAPI, MCP
-- **std::io** - Text/Binary I/O, CSV, JSON, HTTP client, Email/SMTP, FileWalker, Stream (XML and S3 live in the `xml` / `s3` libraries)
+- **std::io** - Text/Binary I/O, CSV, JSON, Url, Email/SMTP, FileWalker, Stream (the HTTP client, XML and S3 live in the `http` / `xml` / `s3` libraries)
 - **std::util** - Collections (Queue, Stack, SlidingWindow, TimeWindow), Statistics (Gaussian, Histogram, GaussianProfile), Quantizers (Linear/Log/Custom/Multi), Assert, ProgressTracker, Crypto, Uuid, Random
 
 ## Detailed Reference

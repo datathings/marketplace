@@ -164,7 +164,7 @@ var sensors: nodeIndex<String, Sensor>;     // global, persisted, lazily created
 
 `sensors` exists across restarts. First access creates it; subsequent calls read it back from `gcdata/`.
 
-See [types.md](types.md) for nullability rules and [nodes.md](nodes.md) for the full node-tag API.
+See [types.md](types.md) for nullability rules and [nodes.md](nodes.md) and [node-sets.md](node-sets.md) for the full node-tag API.
 
 ## Writing and running tests
 

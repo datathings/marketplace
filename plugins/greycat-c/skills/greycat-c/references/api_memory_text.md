@@ -34,7 +34,7 @@ typedef struct gc_allocator gc_allocator_t;
 | `gc_alloc__reset` | `void gc_alloc__reset(gc_allocator_t *allocator)` | Discard every extant allocation of `allocator` and zero its accounting, keeping the allocator usable. On the jemalloc path this does `arena.<id>.reset`, which reclaims even leaked memory (lost pointers) that per-object frees cannot. All pointers previously handed out by this allocator become invalid, so callers MUST have already torn down everything built on it. No-op on the native-malloc / WASM / standalone paths. |
 | `gc_alloc__bind` | `void gc_alloc__bind(gc_allocator_t *allocator)` | Bind the allocator to the current thread (thread-local binding for internal use). |
 | `gc_alloc__allocated` | `u64_t gc_alloc__allocated(const gc_allocator_t *allocator)` | Return the number of bytes currently live in `allocator`'s accounting counter. |
-| `gc_alloc__stats` | `void gc_alloc__stats(gc_allocator_t *allocator, const char *tag)` | Dump live allocation stats for `allocator` to stderr (jemalloc per-arena breakdown on jemalloc builds, otherwise just the gc_allocator_t counter). |
+| `gc_alloc__stats` | `void gc_alloc__stats(gc_allocator_t *allocator, const char *tag)` | Dump live allocation stats for `allocator` to stderr (jemalloc per-arena breakdown on jemalloc builds, otherwise — sanitizer / ARM64 Windows builds; x64 Windows uses jemalloc since upstream `57512d579` — just the gc_allocator_t counter). |
 
 ### Allocation Functions
 
@@ -250,6 +250,8 @@ typedef struct {
     char dec_sep;       // Decimal separator character (e.g., '.' or ',')
     char th_sep;        // Thousands separator character
     bool type_tag;      // With `json`: every user object carries its "_type":"<fqn>" discriminator, not only subtypes, down through nested fields and container elements (new)
+    bool field_format;  // With `json`: write a `time` / `duration` field by its `@format`, as a JSON file is. Off: `@format` is
+                        // ignored, as in the answer to a call (ISO 8601 for a `time`, µs for a `duration`) (new, upstream 57512d579)
     i32_t f_digit;      // Float digit precision
     i32_t level;        // Indentation level (for pretty printing)
     u64_t block_size;   // Block size hint
@@ -316,10 +318,10 @@ typedef struct {
 | Function | Description |
 |----------|-------------|
 | `gc_buffer__add_slot(self, slot, type, prog)` | Append a slot value as text |
-| `gc_buffer__add_slot_as_json(self, slot, type, prog)` | Append a slot value as JSON |
+| `gc_buffer__add_slot_as_json(self, slot, type, prog)` | Append a slot value as JSON: `gc_buffer__add` with `options.json` and (since upstream `57512d579`) `options.field_format` forced on for the call, as `Json::to_string` writes; both are restored afterwards |
 | `gc_buffer__add_slot_as_binary(self, slot, type, ctx)` | Append a slot value in binary (GCB) format |
-| `gc_buffer__add_as_json(self, slot, type, prog)` | Append a slot as JSON (alias variant) |
-| `gc_buffer__add(self, slot, type, prog)` | Append a slot using current buffer options |
+| `gc_buffer__add_as_json(self, slot, type, prog)` | Same as `gc_buffer__add_slot_as_json` |
+| `gc_buffer__add(self, slot, type, prog)` | Append a slot using current buffer options. **Behaviour change (upstream `57512d579`):** with only `options.json` set, a field's `@format` is ignored; set `options.field_format` too (or call `gc_buffer__add_slot_as_json`) to apply it |
 
 ### Pretty Printing
 

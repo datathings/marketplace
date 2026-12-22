@@ -663,7 +663,7 @@ struct gc_program {
     struct { ... } ops;                           // Bytecode operations and source maps
     gc_program_specialized_type_table_t s_types;  // Specialized (generic) types
     gc_block_t stub;                              // Stub block for volatile objects
-    gc_program_generic_type_table_t generic_types; // New: `Foo<T> {}` literals per fn, sorted by (fn_off, idx), each fn's entries contiguous from its generic_types_off
+    gc_program_generic_type_table_t generic_types; // Generic operands per fn (literals, `is T` / `as T`, generic calls), sorted by (fn_off, idx), each fn's entries contiguous from its generic_types_off
     gc_program_core_types_t core;                 // Per-program core type ids, see gc_program__resolve_core_types
     struct {                                      // New in 9.0: enums whose values are fixed C values
         gc_program_enum_map_t tensor_type;        //   TensorType  <-> gc_tensor_type_t
@@ -685,13 +685,17 @@ typedef struct gc_program_enum_map {
     u32_t to_entry_size;
 } gc_program_enum_map_t;
 
-/// A `Foo<T> {}` literal in the body of fn `fn_off`, its `idx`-th: `type_desc` is the type it builds, `T` resolved
-/// for a fn monomorphized onto a specialization, erased for the generic's own fn.
+/// A generic operand of the body of fn `fn_off`, its `idx`-th: `type_desc` is the type `s_type_off` names, `T` resolved
+/// for a fn bound to a type (a copy of the fn for a specialization or for a binding of its own `T`), erased for the
+/// generic fn itself. A `Foo<T> {}` literal builds it (push_obj_g, push_node_g), `is T` / `as T` test against it
+/// (is_g, cast_g). A call of a generic fn binds its `T` to it, and `callee` is the fn the call runs (load_fn_g).
 typedef struct gc_program_generic_type {
     u32_t fn_off;
     u32_t idx;
     u32_t s_type_off;
     u32_t type_desc;
+    u32_t callee;          // New (upstream 57512d579): the copy of the generic fn for that binding, or the generic fn
+                           // itself when the binding is erased; 0 for the rows that are not calls
 } gc_program_generic_type_t;
 
 typedef struct gc_program_generic_type_table {
@@ -725,6 +729,8 @@ typedef struct gc_object_type {
     gc_object_type_load_t *load;                    // Deserialization callback
     gc_object_type_save_t *save;                    // Serialization callback
     gc_object_type_to_string_t *to_string;          // String representation callback
+    gc_object_type_bytes_t *bytes;                  // New (upstream 57512d579): size estimate callback; nullptr = objects of the
+                                                    // type count nothing, as those of every GCL type
     gc_type_t type;                                 // Primitive type tag
 } gc_object_type_t;
 ```
@@ -798,7 +804,8 @@ struct gc_program_function {
     u32_t params_s_type_off[GC_ABI_FUNCTION_MAX_PARAMS];  // Parameter specialized type offsets
     u32_t signature_symbols[GC_ABI_FUNCTION_MAX_PARAMS];  // Parameter name symbols
     u32_t tags[gc_compiler_tags_max];                     // Compiler tags (max 2)
-    u32_t generic_types_off;        // Slice of gc_program_t.generic_types the body's `push_obj_g` ops index (new)
+    u32_t generic_types_off;        // Slice of gc_program_t.generic_types the body's `_g` ops index: types its `Foo<T> {}` literals build,
+                                    // types its `is T` / `as T` name, functions its generic calls run
     u32_t nb_generic_types;         // Number of entries in that slice (new)
 };
 ```
@@ -967,6 +974,10 @@ typedef void(gc_object_type_save_t)(
 // Custom string representation callback
 typedef void(gc_object_type_to_string_t)(
     const gc_object_t *self, gc_buffer_t *target, const gc_program_t *prog);
+
+// New (upstream 57512d579). About the bytes a save writes for `self`, its child objects apart (they count their own):
+// what the block it attaches to counts of it (gc_block_t.bytes)
+typedef u64_t(gc_object_type_bytes_t)(const gc_object_t *self, const gc_program_t *prog);
 ```
 
 ### Function Pointer Types
@@ -1004,7 +1015,7 @@ typedef struct gc_program_op {
 The GreyCat VM bytecode instruction set. Used internally by the interpreter.
 
 <details>
-<summary>Full opcode list (132 opcodes, 0-131; <code>GC_PROGRAM_OPCODE_LAST</code> = <code>push_node_g</code>)</summary>
+<summary>Full opcode list (136 opcodes, 0-135; <code>GC_PROGRAM_OPCODE_LAST</code> = <code>ret_none</code>)</summary>
 
 **Renumbered in 9.0:** the five `push_node_time` / `push_node_list` / `push_node_index` / `push_node_geo` opcodes became one `push_node_empty` (44, operand = the node type: nodeTime, nodeList, nodeIndex, nodeSet, nodeIndexSet or nodeGeo), so every opcode after it moved down by 3.
 
@@ -1083,6 +1094,10 @@ The GreyCat VM bytecode instruction set. Used internally by the interpreter.
 | 129 | `call_met_slot_u` | `call_met_slot`, arguments already checked |
 | 130 | `node_fits` | The node collection on top fits the node type the operand names, strictly (one built by generic code fits a declared `any` only). Before a for-in whose key or element the compiler proved from the collection's type |
 | 131 | `push_node_g` | **New (upstream `270b34068`).** `push_node` or `push_node_empty` of the type the fn's generic literal names: operand bit 0 (`GC_PROGRAM_PUSH_NODE_G_VALUE`) set = a `node<T> { v }` taking the value on top, clear = an empty node collection; higher bits index the function's generic literals |
+| 132 | `load_fn_g` | **New (upstream `57512d579`, as are the three below).** Push the function the fn's `operand`-th generic operand calls (`gc_program_generic_type_t.callee`); a callee of 0 raises |
+| 133 | `is_g` | `is`, against the type of the fn's `operand`-th generic operand |
+| 134 | `cast_g` | `as`, to the type of the fn's `operand`-th generic operand |
+| 135 | `ret_none` | `ret` of no value (a bare `return;`): the caller reads null, a task's entry fn leaves no result |
 
 </details>
 
@@ -1223,7 +1238,7 @@ The compiled program has a specified binary format (`core/doc/gcp-format.md`). M
 | Function | Description |
 |----------|-------------|
 | `gc_program_type__extract_format_pragma_arg(type, field_name, pragma_name, arg_index, buf, prog, slot, slot_type)` | Extract a specific argument from a type field's pragma. Returns `true` if found. |
-| `gc_program_type__extract_field_format(type, field, default_tz, buf, prog, out)` | Extract the full field format from a field's `@format` pragma into `out`: format string, unit as a `gc_duration_unit_t` (converted from `DurationUnit`; ms for `time`, µs for `duration`), zone as a dtz zone index (converted from `TimeZone`; `default_tz` otherwise). |
+| `gc_program_type__extract_field_format(type, field, default_tz, buf, prog, out)` | Extract the full field format from a field's `@format` pragma into `out`: format string, unit as a `gc_duration_unit_t` (converted from `DurationUnit`; **microseconds with `has_unit` false** unless the annotation names one — upstream `57512d579`, was ms for `time`), zone as a dtz zone index (converted from `TimeZone`; `default_tz` otherwise). Any field that is not a `time` / `duration` leaves `*out` at those defaults; `buf` is scratch, restored to its size. |
 
 #### Module, Program & Library
 
@@ -1271,8 +1286,9 @@ gc_sdk extern const char *const gc_duration_unit_names[gc_duration_unit_size]; /
 ```c
 typedef struct gc_program_type_field_format {
     gc_string_t *format;  // Custom format string (NULL if none)
-    u32_t unit;           // gc_duration_unit_t (9.0; was a DurationUnit ordinal)
+    u32_t unit;           // gc_duration_unit_t (9.0; was a DurationUnit ordinal), microseconds unless the pragma names one
     u32_t tz;             // dtz zone index, gc/time.h (9.0; was a TimeZone ordinal)
+    bool has_unit;        // New (upstream 57512d579): whether the pragma names `unit`
 } gc_program_type_field_format_t;
 ```
 
@@ -1285,7 +1301,7 @@ typedef struct gc_program_type_field_format {
 | `GC_PROGRAM_TEMPLATE_MAX_NESTED` | 4 | Maximum nested generic type depth |
 | `GC_PROGRAM_FORMAT_VERSION` | `4u` | **New (upstream `9bafd68ea`).** Format version of the `.gcp` file `gc_program__save` writes (`core/doc/gcp-format.md`). |
 | `GC_PROGRAM_FORMAT_VERSION_MIN` | `2u` | **New.** Oldest format version `gc_program__load` reads. Version 2 is version 3 without the opcodes after `push_obj_g`; version 3 is version 4 without `call_met_slot`, `call_met_slot_u`, `node_fits` and `push_node_g`, its `unref` operands and the payload types of its `unref_ofield` 0. |
-| `GC_PROGRAM_OPCODE_LAST` | `gc_program_opcode_push_node_g` (131) | The last opcode, for tables indexed by opcode (was `node_fits` (130) before upstream `270b34068`). |
+| `GC_PROGRAM_OPCODE_LAST` | `gc_program_opcode_ret_none` (135) | The last opcode, for tables indexed by opcode (was `push_node_g` (131) before upstream `57512d579`). |
 | `GC_PROGRAM_PUSH_NODE_G_VALUE` | `1u` | **New (upstream `270b34068`).** Bit 0 of the `push_node_g` operand, whose higher bits index the function's generic literals: set, the literal is a `node<T> { v }` taking the value on top; clear, an empty node collection. |
 | `GC_PROGRAM_PUSH_ARR_GUESSED` | `0x80000000u` | **New.** Bit 31 of the `push_arr` operand (low 31 bits count the elements): the C compiler guessed the element type of the `[...]` literal, so an element that does not fit makes the Array untyped instead of raising. |
 
@@ -1393,7 +1409,9 @@ if (fmt.format != NULL) {
 if (fmt.tz != csv->tz) {
     col->tz = fmt.tz;              // overridden zone (dtz zone index)
 }
-col->unit = fmt.unit;             // gc_duration_unit_t (e.g. gc_duration_unit_seconds)
+if (fmt.has_unit) {               // else fmt.unit is only the default (microseconds)
+    col->unit = fmt.unit;         // gc_duration_unit_t (e.g. gc_duration_unit_seconds)
+}
 ```
 
 #### Iterating a module's functions and reading symbols

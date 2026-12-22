@@ -29,7 +29,7 @@ What lives in `gcdata/` and how to protect it. Reach here when the task is about
 
 A type is graph-persistent (its values can be saved into `gcdata/`) unless it is tagged `@volatile`. Stdlib runtime types like `Log`, `RuntimeInfo`, `HostMetric`, `TaskMetric`, `HttpMetric`, `Identity`, `Task` are `@volatile` — they describe live process state and cannot be stored.
 
-User types holding `nodeTime<T>`, `nodeList<T>`, `nodeIndex<K, V>`, `nodeSet<V>`, `nodeIndexSet<K, V>`, `nodeTimeSet<T>`, `nodeGeo<T>`, `nodeGeoSet<T>`, or `node<T>` attributes get persisted lazily as the program writes to those node tags. See [nodes.md](nodes.md).
+User types holding `nodeTime<T>`, `nodeList<T>`, `nodeIndex<K, V>`, `nodeSet<V>`, `nodeIndexSet<K, V>`, `nodeTimeSet<T>`, `nodeGeo<T>`, `nodeGeoSet<T>`, or `node<T>` attributes get persisted lazily as the program writes to those node tags. See [nodes.md](nodes.md) and [node-sets.md](node-sets.md).
 
 ### Listing every node
 
@@ -53,7 +53,7 @@ a node type fails. A full scan reads the header of every block of the store, so 
 `Runtime::store_stats()`.
 
 The set holding the values of a spilled `nodeIndexSet`, `nodeTimeSet` or `nodeGeoSet` key
-([nodes.md](nodes.md#nodeindexsetk-v)) is a node of the store, and is listed as a `nodeSet`. Read it, do not write
+([node-sets.md](node-sets.md#keys-past-32-values)) is a node of the store, and is listed as a `nodeSet`. Read it, do not write
 it: a value added or removed through it changes the pairs of the node that holds the key but not the count `size()`
 returns, which then no longer matches a loop over that node.
 
@@ -129,7 +129,7 @@ The file holds, in this order:
 
 1. an info `Map` with the keys `format`, `next_key`, `time` and `world`
 2. the root object, whose fields are the module variables
-3. for each node, in reference order, a node begin record (tag `25`, then the node handle and the node's type), followed by its entries: the value of a `node<T>`, or key and value pairs for the other node kinds (a `nodeList` at keys `0..n-1`), until the next begin record. A `nodeIndexSet`, `nodeTimeSet` or `nodeGeoSet` writes a pair per value, those of a spilled key too, whose set is no node of the export: the import spills the key again
+3. for each node, in reference order, a node begin record (tag `25`, then the node handle and the node's type), followed by its entries: the value of a `node<T>`, or key and value pairs for the other node kinds (a `nodeList` at keys `0..n-1`), until the next begin record. A `nodeIndexSet`, `nodeTimeSet` or `nodeGeoSet` writes a pair per value, those of a spilled key too, whose set is no node of the export: the import spills the key again. A key of a `nodeTimeSet` or `nodeGeoSet` given an empty set ([node-sets.md](node-sets.md#an-empty-set-at-a-key)) writes the pair `(key, null)` too: null is never a value of a set, so the pair can only mean the empty set, which the import gives the key again
 
 The byte layout is in `lib/std/gcx.md`.
 
@@ -241,8 +241,8 @@ WorldDiffKind::changed apple: 1.0 -> 0.8
 plum holds the same value on both sides and is not listed: a key whose two values are deep-equal never is, even when the
 world rewrote it. `key` is the time of a `nodeTime`, the position of a `nodeList` (a value the world removed at its position in the base, one it added or changed at its position in the world; base `[1,2,3,4]`, a world that removed position 1 and appended 5 gives `removed` at 1 and `added` at 3, and `last` is a position in the version it was reported in), the geo of a `nodeGeo`, the key of a
 `nodeIndex`, the value of a `nodeSet` (added or removed only, `base` and `world` null), the key of a pair of a
-`nodeIndexSet`, `nodeTimeSet` or `nodeGeoSet` (added or removed only, the value in `world` or `base`), and null for a
-`node<T>`. Keys come in the node's order: by time, by position, by encoded key for a `nodeIndex`, `nodeSet` or
+`nodeIndexSet`, `nodeTimeSet` or `nodeGeoSet` (added or removed only, the value in `world` or `base`, both null for the null that
+gives a key of the last two an empty set), and null for a `node<T>`. Keys come in the node's order: by time, by position, by encoded key for a `nodeIndex`, `nodeSet` or
 `nodeIndexSet` with a scalar key and a `nodeGeo` or `nodeGeoSet`, and by hash for a `nodeIndex`, `nodeSet` or `nodeIndexSet` with any other key (`String`, objects).
 
 The base is read as it is now, down its overlay chain, not as it was when the world was created. In a snapshot world,

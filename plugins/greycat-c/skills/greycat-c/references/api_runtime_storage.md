@@ -434,6 +434,7 @@ typedef enum {
     gc_env_options__native_load,     // New (upstream 9bafd68ea)
     gc_env_options__keep_store,      // New (upstream 9bafd68ea)
     gc_env_options__drop_credentials,// New (upstream 9bafd68ea)
+    gc_env_options__io_threads,      // New (upstream 57512d579)
     // do not move that last one, it serves as an automatic length marker
     gc_env_options_len,
 } gc_env_options_offset_t;
@@ -484,6 +485,7 @@ typedef enum {
 | `gc_env_options__native_load` | `--native_load` / `GREYCAT_NATIVE_LOAD` | `true` (`.b`) | **New.** Run the functions of `project.gcn` (the native code `greycat build --native` wrote) when present; such functions get `gc_program_function_t.has_native_body`. `run`, `test`, `serve`. |
 | `gc_env_options__keep_store` | `--keep_store` / `GREYCAT_KEEP_STORE` | `false` (`.b`) | **New.** `greycat test`: keep the store of a module whose test failed, and print where. |
 | `gc_env_options__drop_credentials` | `--drop_credentials` / `GREYCAT_DROP_CREDENTIALS` | `false` (`.b`) | **New.** `greycat restore` without the archive's passwords and tokens (which a missing or different `gcdata/security/private_key` cannot check). |
+| `gc_env_options__io_threads` | `--io_threads` / `GREYCAT_IO_THREADS` | `-1` (`.i64`; auto: `--workers`) | **New (upstream `57512d579`), appended.** Threads that write evicted blocks to the store zones while their tasks go on, and read ahead the blocks of walks over nodes. `0`: each task writes its blocks itself and reads only what it asks for. `run`, `serve`, `dev`, `test`. The slot keeps the raw option, so a negative value means auto. |
 | `gc_env_options__request_ttl` | `--request_ttl` | `20s` | Now cancels an RPC request still queued **or running** after this long, like any task; it answers `503` with the reason. Background tasks are not subject to it. |
 
 ### Usage Examples
@@ -575,28 +577,29 @@ struct gc_block {
     u16_t backend_size;        // Number of entries in backend
     u16_t backend_min_value;   // Minimum value index in backend
     u16_t backend_max_value;   // Maximum value index in backend
-    u64_t deep_size;           // Total deep size
-    u64_t cmp_deep_size;       // Compressed deep size
-    u16_t cmp_start;           // Compression start index
-    u16_t cmp_len;             // Compression length
-    u16_t cmp_level;           // Compression level
     bool value_only : 1;       // Block stores values only (no sub-blocks)
-    bool cmp_is_full : 1;      // Compression covers entire block
-    bool cmp_with_values : 1;  // Compressed with values
-    bool cmp_up_to_date : 1;   // Compression is current
-    bool cmp_found : 1;        // Compression data found
+    bool cmp_up_to_date : 1;   // `cmp_is_full` / `cmp_found` hold for the slots as they are; a change to them clears it.
+                               // This and `cmp_is_full` both set: a full leaf, compressed without a plan
+    bool cmp_is_full : 1;      // No slot of the block can make room by moving down into a new block
+    bool cmp_found : 1;        // A sequence of the slots of the block can move down into a new block
     bool dropped : 1;          // Block has been dropped
     bool contains_objects : 1; // A slot may hold an object: gc_block__free finalizes them and a split moves them
                                // only when set. Set by gc_block__object_attach, cleared by a save (which empties slots)
     bool dirty : 1;            // Block has been modified since last save
     bool multi_valued : 1;     // In memory only, never stored: a key of the block (nodeTimeSet / nodeGeoSet) may hold
-                               // other than one value (slot = chain of buckets or spilled-key marker). Set by every write
+                               // other than one value (slot = null, chain of buckets or spilled-key marker). Set by every write
                                // putting one in a slot, recomputed on load; clear = every value counts one pair
-    bool multi_valued_stale : 1; // In memory only: a write took a bucket chain / spill marker out of a slot; the next
+    bool multi_valued_stale : 1; // In memory only: a write took a null / bucket chain / spill marker out of a slot; the next
                                // count of the block's values recomputes `multi_valued` from its slots first
+    u64_t deep_size;           // Total deep size
+    u32_t bytes;               // New (upstream 57512d579), in memory only: encoded size when last saved or loaded, plus an
+                               // estimate (gc_object_type_t.bytes) of each object attached since. A `node<T>` head takes
+                               // no new node past a budget of them
     gc_block_slot_t *backend;  // Array of entries
 };
 ```
+
+**Layout change (upstream `57512d579`):** `cmp_deep_size`, `cmp_start`, `cmp_len`, `cmp_level` and `cmp_with_values` were removed, `deep_size` moved after the flag bits, the `cmp_*` bits were reordered and `bytes` added. Rebuild any library that reads block fields.
 
 ### Functions
 
@@ -1259,7 +1262,7 @@ gc_machine__set_result(ctx, value, value_type);
 <a id="gccolumn-h"></a>
 ## gc/column.h — Column Codecs (columnar storage)
 
-**New header (upstream `270b34068`), not included by `greycat.h`** — `#include "gc/column.h"` explicitly. Since then values are **stored in columns**: the values of a node-collection block, the `node<T>` of one type (shared blocks of 128), and an `Array` or a `Table` column holding `GC_COLUMN_MIN` (16) or more values of one scalar type are written one column at a time, in pages of `GC_COLUMN_PAGE` values (layout 2). Integers use runs, runs of deltas, delta + frame of reference, or frame of reference (GCD-divided offsets when that saves bits); floats use runs, ALP, ALP-RD or the XOR (Gorilla) coder. A C program that decodes GCB payloads or slots must expect `Array` / `Table` values written as columns. None of these functions is `gc_sdk`; they are mainly for code that reads or writes the store/GCB format itself.
+**New header (upstream `270b34068`), not included by `greycat.h`** — `#include "gc/column.h"` explicitly. Since then values are **stored in columns**: the values of a node-collection block, the `node<T>` of one type (which share blocks of up to 128, and no new node past 64 KB since upstream `57512d579`), and an `Array` or a `Table` column holding `GC_COLUMN_MIN` (16) or more values of one scalar type are written one column at a time, in pages of `GC_COLUMN_PAGE` values (layout 2). Integers use runs, runs of deltas, delta + frame of reference, or frame of reference (GCD-divided offsets when that saves bits); floats use runs, ALP, ALP-RD or the XOR (Gorilla) coder. A C program that decodes GCB payloads or slots must expect `Array` / `Table` values written as columns. None of these functions is `gc_sdk`; they are mainly for code that reads or writes the store/GCB format itself.
 
 ### Constants
 

@@ -26,7 +26,8 @@ This file covers the 80% you need across language _and_ tooling. Drill into a re
 - **[reference/syntax.md](reference/syntax.md)** — Complete grammar reference: every statement, every expression form, operator precedence, literals (string substitution, time `'…'`, typed-suffix numbers).
 - **[reference/types.md](reference/types.md)** — Type system in depth: nullability, narrowing, generic covariance, casting, inheritance, `is`/`as`.
 - **[reference/stdlib.md](reference/stdlib.md)** — Built-in types by category (collections, time/duration/geo, IO, Url, S3, Crypto). Method signatures.
-- **[reference/nodes.md](reference/nodes.md)** — The graph-persisted node types: `node`, `nodeTime`, `nodeList`, `nodeIndex`, `nodeSet`, `nodeIndexSet`, `nodeTimeSet`, `nodeGeo`, `nodeGeoSet`. Reads by key, time, position or point, loops and writes inside them, the set kinds' pairs and spill, how concurrent tasks merge each one, and `sample` / `info`.
+- **[reference/nodes.md](reference/nodes.md)** — The graph-persisted node types: `node`, `nodeTime`, `nodeList`, `nodeIndex`, `nodeGeo`. Reads by key, time, position or point, loops and writes inside them, and `sample` / `info` of every node type.
+- **[reference/node-sets.md](reference/node-sets.md)** — The node types holding distinct values: `nodeSet`, `nodeIndexSet`, `nodeTimeSet`, `nodeGeoSet`. Their pairs, reads and loops, an empty set at a time or point, keys past 32 values, and how concurrent tasks merge them.
 - **[reference/tensors.md](reference/tensors.md)** — `Tensor` (numeric arrays: shape, elements, fill/append/slice/reshape, sums, complex parts), `TensorDistance` (`l2sq`, `euclidean`, `cosine`, hyperbolic) and `VectorIndex` (approximate nearest-vector search stored in the graph).
 - **[reference/annotations.md](reference/annotations.md)** — Every annotation (`@expose`, `@permission`, `@reserved`, `@volatile`, `@format`, `@precision`, `@test`, `@tag`) and every modifier (`private`, `static`, `abstract`, `native`). Doc-comment tags like `@param`.
 - **[reference/idioms.md](reference/idioms.md)** — Idiomatic patterns and common pitfalls (no ternary, no `void`, no `::new()`, `function` slot semantics, `private` semantics, generic covariance).
@@ -226,6 +227,7 @@ var pair = (1, "hi");             // Tuple<any?, any?>
 
 // Node literals wrap a payload:
 var n = node<User> { User { id: 1, name: "alice", password_hash: "" } };
+var f = node { 3.14 };            // node<float>, inferred like an Array
 ```
 
 `Array<T>::new()` and `Map<K,V>::new()` do **not** exist. Always use the brace form.
@@ -295,8 +297,6 @@ break;           continue;        breakpoint;    // breakpoint pauses the worker
 try {} catch (e) {}                    // catch ident optional
 at (targetTime) {}                          // time-aware-scope binding
 ```
-
-`greycat lint` rejects the `nodeIndexSet`, `nodeTimeSet` and `nodeGeoSet` loops for now: see [reference/nodes.md](reference/nodes.md#nodeindexsetk-v).
 
 There is **no ternary (`?:`)**, **no `switch`/`match`**, and **no `void` keyword**. A function with no `: T` return type "returns nothing"; using its call as a value yields `null`.
 
@@ -371,7 +371,7 @@ fn test_my_thing() {}
 @volatile                           // type cannot be persisted to graph storage
 type Cache {}
 
-@format(DurationUnit::milliseconds) // serialization hint (ms instead of µs)
+@format(DurationUnit::milliseconds) // JSON and CSV files hold ms instead of µs, a call ignores it
 ttl: duration?;
 ```
 
@@ -493,7 +493,7 @@ The most-bitten gotchas (full list in [reference/idioms.md](reference/idioms.md)
 6. **`->` is reserved for `node` and `nodeTime`.** Only `node<T>` and `nodeTime<T>` support `->`; on `nodeList`, `nodeIndex`, `nodeSet`, `nodeIndexSet`, `nodeTimeSet`, `nodeGeo` and `nodeGeoSet` it throws at runtime. User types cannot opt in — use `.` instead.
 7. **`private` ≠ "hidden."** A `private type` is still visible across modules via its fully-qualified name; only bare-name lookup is blocked. A `private attr` is read-public, write-private. Never gate same-module access on `private`.
 8. **No imports.** Visibility comes from the project graph (`@library` / `@include`), not from `import`/`use` statements.
-9. **`as` is checked at runtime.** `x as T` throws unless `x is T` holds, and `int` <-> `float` converts. Only a cast to a generic parameter or to `any?` goes unchecked. A JSON reader builds a raw `Map` for an object read into an `any?` slot, and a raw `Map` is not a `Map<String, any?>`, so cast it `as Map`.
+9. **`as` is checked at runtime.** `x as T` throws unless `x is T` holds, and `int` <-> `float` converts. A cast to a generic parameter `T` checks against the type `T` is bound to (`any?` where it is not bound), and only a cast to `any?` goes unchecked. A JSON reader builds a raw `Map` for an object read into an `any?` slot, and a raw `Map` is not a `Map<String, any?>`, so cast it `as Map`.
 10. **Trailing `;` after `}` is lint-rejected.** A method/function body's closing brace stands alone — `greycat lint` fires `warning[redundant-semicolon]` (auto-fixable) although `greycat build` accepts it.
 11. **Don't commit `gcdata/`, `bin/`, or `lib/`.** They are runtime / install state, not source. `gcdata/` is the durable application state — back it up but never check it in.
 12. **Default `@expose` to authenticated. `@permission("public")` requires user opt-in.** A bare `@expose` already requires the `api` permission (any authenticated caller). Reaching for `@permission("public")` because "the frontend doesn't have auth wired up yet" hands every anonymous caller on the network the same write access. Only add it when the user explicitly asks for an anonymous endpoint (typical examples: `login`, an unauthenticated health probe). If the answer is "I made it public so the demo would work," remove it and wire login instead. See [reference/idioms.md § HTTP / @expose patterns](reference/idioms.md).

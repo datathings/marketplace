@@ -380,6 +380,10 @@ static bool lib_stop(gc_unused gc_program_library_t *lib,
 }
 ```
 
+Since upstream `57512d579` the stop hook runs **before** the runtime frees its host, at the end of every command, so it may still reach `gc_host__get_global()` / `gc_host__global_allocator()` / `gc_host__allocator()` (it read freed memory before).
+
+**Exported symbols (same commit):** `bin/greycat` exports only the `gc_*` ABI (plus, on Linux, the jemalloc allocator: `malloc`, `free`, ...). The C libraries it embeds (LMDB, miniz, utf8proc, isocline, subprocess) are no longer visible: a plugin using one must vendor or link its own copy, which it now really runs.
+
 ### Worker Start/Stop (Per-Thread)
 
 ```c
