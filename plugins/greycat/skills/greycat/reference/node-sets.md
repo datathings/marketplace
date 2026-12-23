@@ -140,7 +140,8 @@ events.removeAll();
 | `size()`, `rangeSize(from, to)`                                                                               | The pairs a loop over the same range yields, in O(log n)                             |
 
 There is no `setAt` or `setAll`. Every range form of a `nodeTime` works (`[a..b]`, `]a..b]`, `[a..b[`, `]a..b[`,
-descending `]b..a]`), in the order of the times, down for a descending range. A `nodeTimeSet` is not a `nodeTime`:
+descending `]b..a]`), in the order of the times, down for a descending range: the exact reverse of the ascending
+walk, the values of each time included. A `nodeTimeSet` is not a `nodeTime`:
 passed where one is expected, the call fails with
 `argument of type 'nodeTimeSet<int>' is not assignable to parameter ...`.
 
@@ -209,7 +210,8 @@ shops.removeKey(square); // the point and every value it holds
   points `firstIndex()` and `lastIndex()` return. The three return `null` when there is no point, and an empty Array
   when the point holds an empty set. There is no `resolveEntry`.
 - `size()` takes O(log n). `rangeSize(from, to)` walks the box, as `nodeGeo::rangeSize` does. A loop and the box range
-  `g[a..b]` go in the order of a `nodeGeo`.
+  `g[a..b]` go in the order of a `nodeGeo`. The box walked from its higher code, `g[b..a]`, is the exact reverse of
+  `g[a..b]`, the values of each point included.
 - `search(center, max)` returns one `SearchResult` per value, nearest first, each counting toward `max`: `max` can stop
   among the values of one point, and the values of two points at the same distance may interleave.
 - To walk the values of one point, loop over the box from the point to itself, `shops[square..square]`, with the same

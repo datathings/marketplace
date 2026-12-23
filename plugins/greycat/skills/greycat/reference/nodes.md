@@ -13,6 +13,7 @@ hold sets of distinct values, `nodeSet`, `nodeIndexSet`, `nodeTimeSet` and `node
 - nodeList<T>
 - nodeIndex<K, V>
 - nodeGeo<T>
+- Cursors
 - Sampling node tags
 
 ## Live nodes and writes inside a loop
@@ -21,7 +22,7 @@ These types persist across worker restarts. They are the bridge between in-memor
 
 A value fetched from the graph (`idx.get(k)`, `n.resolve()`, a `for ... in nodeIndex` loop) is a **live node**: mutate its fields in place and the change persists on commit; do NOT `set` it back, which re-attaches an already-attached node and throws `object is already attached to another node`. `set` is for inserting a brand-new node. See [idioms.md](idioms.md), "Working with the graph".
 
-While a `for` loop walks a `nodeTime`, `nodeList`, `nodeIndex`, `nodeSet`, `nodeIndexSet`, `nodeTimeSet`, `nodeGeo` or `nodeGeoSet`, it can set a new value at a key the node already holds. Adding or removing a key of that node (`setAt`, `set` or `add` with a new key or value, `setAll`, `remove`, `removeAt`, `removeKey`, `removeAll`) throws `concurrent modification`, and so it does while a `nodeTimeCursor` over the node stands on one of its values. A node that holds a single value is the exception: the loop reads that value before its body runs, so the body can change the node. Collect the keys to add or remove, and change the node after the loop; other nodes can change inside it.
+While a `for` loop walks a `nodeTime`, `nodeList`, `nodeIndex`, `nodeSet`, `nodeIndexSet`, `nodeTimeSet`, `nodeGeo` or `nodeGeoSet`, it can set a new value at a key the node already holds. Adding or removing a key of that node (`setAt`, `set` or `add` with a new key or value, `setAll`, `remove`, `removeAt`, `removeKey`, `removeAll`) throws `concurrent modification`, and so it does while a [cursor](#cursors) over the node stands on one of its entries. A node that holds a single value is the exception: the loop reads that value before its body runs, so the body can change the node. Collect the keys to add or remove, and change the node after the loop; other nodes can change inside it.
 
 ## node<T>
 
@@ -143,6 +144,50 @@ A range `g[a..b]` is the box spanned by `a` and `b` (any two opposite corners): 
 They are not the most south-western and north-eastern keys: the curve interleaves latitude and longitude, so a key
 further south or west can come after the first one. `nodeGeo::info` reports them as its `from` and `to`, so sampling
 the box they span can leave keys out. Sample with `null` corners to cover every key.
+
+## Cursors
+
+`cursor()` on a `nodeTime`, `nodeTimeSet`, `nodeList`, `nodeIndex`, `nodeSet`, `nodeIndexSet`, `nodeGeo` or
+`nodeGeoSet` returns a `@volatile` cursor (`nodeTimeCursor<T>`, `nodeListCursor<T>`, `nodeIndexCursor<K, V>`, ...) that
+walks the node one entry at a time, in the order of a `for` loop over it, and can step backward, through the same
+entries in the reverse order. A set type stops once per key and value pair.
+
+```gcl
+fn pairs_from(events: nodeTimeSet<String>, from: time): Array<String> {
+    var out = Array<String> {};
+    var c = events.cursor();
+    c.greaterOrEq(from);
+    for (t, v in c) {
+        out.add("${t} ${v}");
+    }
+    return out;
+}
+```
+
+- A new cursor stands nowhere. `first()`, `last()`, `lessOrEq(k)` (the last entry at or before `k`), `greaterOrEq(k)`
+  (the first at or after `k`) and, on a `nodeListCursor`, `seek(index)` place it, reading the node again.
+- `next()`, `previous()` and `skip_values(nb)` move it. Past either end `isValid()` is false, `current()` and
+  `currentKey()` are `null`, and moves do nothing until a placing call. `skip_values` throws on a negative `nb`.
+- `currentKey()` is the time, point or key, the 0-based position on a `nodeList`, the value itself on a `nodeSet`.
+- `nodeTimeCursor` also has `skip_duration(d)`, which moves `d` later and interpolates `int`, `float`, `time` and
+  `duration` values.
+- `lessOrEq` and `greaterOrEq` follow the walk order. Keys of a type without one (`String`, objects) are walked in
+  hash order, and seeking on them throws `ordered seek is not supported on hashed keys`. `float` keys are walked in the
+  order of their bits, negative floats after positive ones and in reverse, and seeking on them throws
+  `ordered seek is not supported on float keys`. A `nodeGeo` walks its points along its Z-order curve.
+- While a cursor stands on an entry, the node refuses new or removed keys, as inside a `for` loop: see
+  [Live nodes and writes inside a loop](#live-nodes-and-writes-inside-a-loop).
+- A `for` loop over a cursor binds what a loop over its node binds, from the entry the cursor stands on forward. A new
+  cursor starts at the first entry, and a cursor that stands nowhere, past an end or sought beyond the last key, runs
+  no turn. The loop moves the cursor: after it, the cursor stands past the end, or on the entry it bound last when
+  `break`, `return` or `throw` left it, where the next loop over it starts again. A body that moves the cursor moves
+  the loop. A range (`c[a..b]`) throws `bounded iteration is not supported on a cursor`. An `await` in the body throws,
+  as in any loop over a node: collect the entries into an `Array` first.
+
+A `for` loop over a cursor is about three times faster than stepping it with `next()`, which makes about three native
+calls per entry. It is slower than a `for` loop over the node: about 20% on a `nodeIndex` or a `nodeSet`, and 45% on a
+`nodeTime` or a `nodeList`. Loop over the node to walk all of it, and over a cursor to start from a key or resume where
+a loop stopped; step the cursor to go backward or walk two nodes side by side.
 
 ## Sampling node tags
 

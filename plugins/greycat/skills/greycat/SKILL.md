@@ -290,6 +290,8 @@ for (k, v in idx) {}                    // iterate nodeIndex/nodeList
 for (_, v in set) {}                    // iterate nodeSet: k and v both bind the value
 for (k, v in multi) {}                  // iterate nodeIndexSet: once per (key, value) pair
 for (t, v in events[from..to]) {}       // nodeTimeSet (nodeGeoSet: a box): once per (key, value) pair
+for (k, v in c) {}                      // a node cursor: from the entry it stands on, forward
+for (i, line in reader) {}              // a Reader: the number of each record from 0, and the record
 
 return;          return expr;
 throw error;
@@ -466,18 +468,14 @@ fn label(u: User?): String {
 ### Scheduled background task
 
 ```gcl
-fn nightly_backup() {
-    Runtime::backup_delta();
+fn backup_store() {
+    Runtime::backup(); // a delta, or a full once a day by default (see storage.md)
 }
 
 @expose
 @permission("admin")
 fn install_schedule() {
-    Scheduler::add(
-        nightly_backup,
-        DailyPeriodicity { hour: 2 },
-        null,
-    );
+    Scheduler::add(backup_store, FixedPeriodicity { every: 5min }, null);
 }
 ```
 

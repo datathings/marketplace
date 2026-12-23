@@ -291,7 +291,7 @@ A production GreyCat deployment is **one binary, one `gcdata/`, one `webroot/`, 
       `GREYCAT_TLS=true` with your own in `gcdata/security/tls/`. See [http.md](http.md#https), and
       [Port 443](http.md#port-443) for the systemd unit.
 - [ ] Configure with `.env` (or systemd `Environment=`): `GREYCAT_PORT`, `GREYCAT_LOG`, `GREYCAT_CACHE`, `GREYCAT_STORE`, `GREYCAT_BACKUP_PATH`, `GREYCAT_TZ`.
-- [ ] Schedule backups: either external (snapshot the `gcdata/` directory), or in-process via a scheduled `Runtime::backup_delta()`.
+- [ ] Schedule backups: either external (snapshot the `gcdata/` directory), or in-process via a scheduled `Runtime::backup()` (see [storage.md](storage.md#backups)).
 - [ ] Run with `GREYCAT_METRICS=host,task` and chart the `HostMetric` and `TaskMetric` records of the `host_metrics` and `task_metrics` streams if the workload is heavy on memory or storage (see observability.md § Metrics stream).
 - [ ] Add `http` to `GREYCAT_METRICS` to get one `HttpMetric` record per request (path, status, latency, bytes) when the traffic itself needs watching, for example `/files` downloads (see observability.md § HTTP request records).
 

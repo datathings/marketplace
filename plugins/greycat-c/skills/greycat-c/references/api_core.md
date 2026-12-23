@@ -1015,7 +1015,7 @@ typedef struct gc_program_op {
 The GreyCat VM bytecode instruction set. Used internally by the interpreter.
 
 <details>
-<summary>Full opcode list (136 opcodes, 0-135; <code>GC_PROGRAM_OPCODE_LAST</code> = <code>ret_none</code>)</summary>
+<summary>Full opcode list (141 opcodes, 0-140; <code>GC_PROGRAM_OPCODE_LAST</code> = <code>for_do_reader</code>)</summary>
 
 **Renumbered in 9.0:** the five `push_node_time` / `push_node_list` / `push_node_index` / `push_node_geo` opcodes became one `push_node_empty` (44, operand = the node type: nodeTime, nodeList, nodeIndex, nodeSet, nodeIndexSet or nodeGeo), so every opcode after it moved down by 3.
 
@@ -1098,6 +1098,13 @@ The GreyCat VM bytecode instruction set. Used internally by the interpreter.
 | 133 | `is_g` | `is`, against the type of the fn's `operand`-th generic operand |
 | 134 | `cast_g` | `as`, to the type of the fn's `operand`-th generic operand |
 | 135 | `ret_none` | `ret` of no value (a bare `return;`): the caller reads null, a task's entry fn leaves no result |
+| 136 | `for_do_array` | **New (upstream `fe5bb1e21`, as are the four below).** `for_do` (74) of a loop whose source the compiler typed as an Array; steps any other source as `for_do` does. Same operand: op index past the loop |
+| 137 | `for_do_map` | Same, source typed as a Map |
+| 138 | `for_do_node` | Same, source typed as a node collection |
+| 139 | `for_do_cursor` | Same, source typed as a node cursor |
+| 140 | `for_do_reader` | Same, source typed as a Reader |
+
+To recognize a loop step, call `static inline bool gc_program_opcode__is_for_do(const gc_program_opcode_t op)` (new): true for `for_do` and its five typed forms. Comparing with `gc_program_opcode_for_do` alone misses the typed ones.
 
 </details>
 
@@ -1301,7 +1308,7 @@ typedef struct gc_program_type_field_format {
 | `GC_PROGRAM_TEMPLATE_MAX_NESTED` | 4 | Maximum nested generic type depth |
 | `GC_PROGRAM_FORMAT_VERSION` | `4u` | **New (upstream `9bafd68ea`).** Format version of the `.gcp` file `gc_program__save` writes (`core/doc/gcp-format.md`). |
 | `GC_PROGRAM_FORMAT_VERSION_MIN` | `2u` | **New.** Oldest format version `gc_program__load` reads. Version 2 is version 3 without the opcodes after `push_obj_g`; version 3 is version 4 without `call_met_slot`, `call_met_slot_u`, `node_fits` and `push_node_g`, its `unref` operands and the payload types of its `unref_ofield` 0. |
-| `GC_PROGRAM_OPCODE_LAST` | `gc_program_opcode_ret_none` (135) | The last opcode, for tables indexed by opcode (was `push_node_g` (131) before upstream `57512d579`). |
+| `GC_PROGRAM_OPCODE_LAST` | `gc_program_opcode_for_do_reader` (140) | The last opcode, for tables indexed by opcode (was `ret_none` (135) before upstream `fe5bb1e21`). |
 | `GC_PROGRAM_PUSH_NODE_G_VALUE` | `1u` | **New (upstream `270b34068`).** Bit 0 of the `push_node_g` operand, whose higher bits index the function's generic literals: set, the literal is a `node<T> { v }` taking the value on top; clear, an empty node collection. |
 | `GC_PROGRAM_PUSH_ARR_GUESSED` | `0x80000000u` | **New.** Bit 31 of the `push_arr` operand (low 31 bits count the elements): the C compiler guessed the element type of the `[...]` literal, so an element that does not fit makes the Array untyped instead of raising. |
 

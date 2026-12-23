@@ -47,6 +47,7 @@ typedef struct gc_allocator gc_allocator_t;
 | `gc_alloc__realloc` | `void *gc_alloc__realloc(gc_allocator_t *allocator, void *ptr, size_t old_size, size_t new_size)` | Resize allocation from `old_size` to `new_size`. |
 | `gc_alloc__align_malloc` | `void *gc_alloc__align_malloc(gc_allocator_t *allocator, size_t size, size_t block_size)` | Allocate `size` bytes, zero-initialized, aligned to `block_size` **only on the runtime (jemalloc) build** — the standalone (`calloc`) and wasm (`malloc`+`memset`) builds ignore the alignment, so direct-IO / page-aligned code cannot rely on it there. |
 | `gc_alloc__align_free` | `void gc_alloc__align_free(gc_allocator_t *allocator, void *ptr, size_t size, size_t block_size)` | Free aligned memory. |
+| `gc_alloc__align_accounted` | `size_t gc_alloc__align_accounted(gc_allocator_t *allocator, size_t size, size_t block_size)` | **New (upstream `fe5bb1e21`).** Bytes `gc_alloc__allocated` counts for a `gc_alloc__align_malloc` of `size` bytes aligned to `block_size`: its size class on the runtime (jemalloc) build, which may exceed `size`; 0 where nothing is counted. Declared without the `gc_sdk` marker, unlike its neighbours. |
 
 ### Thread-Bound Convenience Helpers
 

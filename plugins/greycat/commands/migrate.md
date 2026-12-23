@@ -234,7 +234,7 @@ Prefer built-in backup/restore (consistent snapshot of a live store) over raw `t
 greycat backup                 # snapshot into GREYCAT_BACKUP_PATH (default backup/)
 greycat restore <archive>      # stop the server first, then restore
 ```
-In-process equivalents: `Runtime::backup_full()` / `Runtime::backup_delta()`. `GREYCAT_MAX_BACKUP_FILES` (default 3) caps retention. A raw `tar -czf snap.tgz gcdata/` is only consistent when the server is stopped.
+In-process equivalent: `Runtime::backup()` (a delta, or a full once the chain holds `GREYCAT_MAX_BACKUP_DELTAS` deltas, default 287). `GREYCAT_MAX_BACKUP_FULLS` (default 3) full backups are kept, each with its deltas; a delta restores only with its whole chain in the same directory. A raw `tar -czf snap.tgz gcdata/` is only consistent when the server is stopped.
 
 ### D.3 Diagnostics
 ```bash

@@ -339,6 +339,29 @@ Concrete subtypes:
 | `CsvWriter<T>` / `CsvReader<T>`   | CSV (config via `CsvFormat`)                       |
 | `BinReader`                       | Raw `i32` / `i64` / `f32` / `f64` / `Tensor` reads |
 
+A `for` loop walks a `TextReader`, `CsvReader`, `JsonReader`, `GcbReader` or `GcxReader` record by record, also typed
+as `Reader<T>`. It binds the number of each record, from 0, and the record, as `can_read()` then `read()` would, in
+about 15% fewer instructions per record:
+
+```gcl
+fn longest_line(path: String): int {
+    var longest = 0;
+    for (_, line in TextReader { path: path }) {
+        if (line.size() > longest) {
+            longest = line.size();
+        }
+    }
+    return longest;
+}
+```
+
+- The loop starts where the reader stands, and still numbers its first record 0. After a `break` the reader stands
+  past the record the loop bound last, where `read()` goes on.
+- A record that does not read throws out of the loop, with the error `read()` gives.
+- A range (`r[a..b]`) throws `bounded iteration is not supported on a Reader`.
+- The body can `await`: the reader is reopened at its `pos` after the jobs.
+- `BinReader`, `NodeReader`, `WorldChangesReader` and `WorldDiffReader` do not iterate: loop on `can_read()`.
+
 To check a prefix on every line of a large file, use `TextReader.skip_lines_with_prefix(prefix)` rather than a loop of `read()` and `startsWith`. It moves past the lines that start with `prefix`, compares them in place without a String per line, and is about 10 times faster than that loop and faster than `grep`. It stops before the first line that does not start with `prefix`, which `read()` returns next, and returns the number of lines it skipped:
 
 ```gcl
@@ -372,9 +395,7 @@ abstract type Geometry { kind: String; }
 type Point      extends Geometry { coords: Tuple<float, float>; }
 type LineString extends Geometry { coords: Array<Tuple<float, float>>; }
 
-var reader = JsonReader<Geometry> { path: "shapes.ndjson" };
-while (reader.can_read()) {
-    var g = reader.read();
+for (_, g in JsonReader<Geometry> { path: "shapes.ndjson" }) {
     if (g is Point) { /* g.coords is Tuple<float, float> */ }
     else if (g is LineString) { /* ... */ }
 }
@@ -409,9 +430,7 @@ var fmt = CsvFormat {
     tz: TimeZone::"Europe/Paris",
     nearest_time: true,               // gracefully handle DST gaps
 };
-var reader = CsvReader<Reading> { path: "data.csv", format: fmt };
-while (reader.can_read()) {
-    var r = reader.read();
+for (_, r in CsvReader<Reading> { path: "data.csv", format: fmt }) {
     // ...
 }
 ```
@@ -531,7 +550,7 @@ rng.normal(0.0, 1.0);
 ```gcl
 Runtime::info();                   // RuntimeInfo (version, workers and cache per class, ...)
 Runtime::sleep(1s);
-Runtime::backup_full();   Runtime::backup_delta();
+Runtime::backup();                  // a delta or a full by the chain, see storage.md § Backups
 Runtime::defrag();
 Runtime::store_stats();             // StoreStats: live blocks and bytes, by type and by world
 

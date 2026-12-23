@@ -68,8 +68,7 @@ A module variable the new program adds starts as an empty node, which `greycat s
 In-process API:
 
 ```gcl
-Runtime::backup_full();       // full snapshot of gcdata/ into backup_path, returns the archive path
-Runtime::backup_delta();      // incremental
+Runtime::backup();            // a delta or a full by the chain, into backup_path; returns the archive path
 Runtime::defrag();            // compact zone files
 Runtime::store_stats();       // live blocks and bytes, by type and by world
 ```
@@ -78,11 +77,31 @@ CLI equivalents: `greycat backup` and `greycat defrag`.
 
 The blocks a removal empties, by `removeAll` or by removing the last entries of a block, leave the store with the commit: `store_stats()` no longer counts them, and a defrag, the online one (`--defrag_ratio`, [cli.md](cli.md)) or `greycat defrag`, gives their space back. The zone files do not shrink before.
 
-`GREYCAT_BACKUP_PATH` (default `backup/`) sets the backup destination. `GREYCAT_MAX_BACKUP_FILES` (default `3`) caps retention.
+`GREYCAT_BACKUP_PATH` (default `backup/`) sets the backup destination. An archive is named by the commits it holds: `full-<to>.gcbkp` for a full backup, the whole store at commit `to`, and `delta-<from>-<to>.gcbkp` for a delta, what main and the worlds committed after `from` up to `to`. A delta follows the archive ending at its `from`, a full or a delta, and a full and the deltas that follow it form a chain. Schedule `Runtime::backup()`: it writes a delta after the newest archive while that archive's chain holds fewer than `GREYCAT_MAX_BACKUP_DELTAS` deltas (`--max_backup_deltas`, default `287`; `0` for a full every time, and `greycat backup --full` sets it to `0`), and a full backup otherwise. It also writes a full when the newest archive is of another store or from before a restore of this one, and writes nothing, returning the newest archive, when no commit since it changed the store, as a defrag that only moves blocks, or when it holds a later commit than the backup's own snapshot, as when a backup started later finished first. With `GREYCAT_MAX_BACKUP_DELTAS` at `0`, a backup with no change since a delta still writes a full.
 
-Restore with `greycat restore <archive>`, the server stopped. See [Restoring a damaged archive](#restoring-a-damaged-archive) for `--verify` and `--repair`.
+```gcl
+fn backup_store() {
+    Runtime::backup();
+}
 
-A backup holds main and every world (see [Worlds](#worlds-branches-of-the-store)); a block a world shares with main is stored once. It must run in main: called from a task running in a world it raises. `greycat restore` replaces the worlds of the store with those of the archive, and an archive made before worlds existed restores none.
+@expose
+@permission("admin")
+fn install_schedule() {
+    Scheduler::add(backup_store, FixedPeriodicity { every: 5min }, null);
+}
+```
+
+A backup every 5 minutes with the default `GREYCAT_MAX_BACKUP_DELTAS` writes a full once a day: 287 deltas, then a full. A backup with no change since the newest archive writes nothing and takes no place in the chain, so a quiet store writes its full less often. Each delta also carries the program, the ABI and the identities, a fixed cost on top of the blocks it holds. On a running server, the blocks a delta holds are those the commits since the archive before it wrote, which the block cache usually still holds, so a scheduled delta reads them from memory, not from disk. `greycat backup` with no server starts with an empty cache, and reads the blocks of its delta from disk.
+
+An archive is written as `<name>.tmp` and renamed once complete, so a file ending in `.tmp` is one a backup did not finish; every name other than an archive's is ignored. Backups of a server run one at a time. `GREYCAT_MAX_BACKUP_FULLS` (`--max_backup_fulls`, default `3`) is the number of full backups kept: a backup removes the older ones and the deltas of their chains.
+
+A new store whose backup directory already holds archives, of a store removed before it, starts numbering its commits past theirs, so its archives never take one of their names.
+
+Restore with `greycat restore <archive>`, the server stopped. A full backup restores alone. A delta restores with its chain: the full of its directory it follows, then each delta up to it, so the backup directory, or the directory the archives were copied to together, must hold the whole chain. With no argument, `greycat restore` restores the newest full backup of the backup directory and its chain to the end. A delta that does not follow the archive before it (another store, another commit) stops the restore with `restore: <delta> does not follow <archive>`, and a missing link with `restore: no full backup reaches <delta>`. See [Restoring a damaged archive](#restoring-a-damaged-archive) for `--verify` and `--repair`.
+
+A restored store goes on past every commit the archives of its backup directory, and of the restored archive's, name: the next `Runtime::backup()` writes a full backup under a new name, and no archive is ever overwritten.
+
+A backup holds main and every world (see [Worlds](#worlds-branches-of-the-store)); a block a world shares with main is stored once. A delta holds, for each world, the entries its commits changed since the archive before, with the blocks they name, and a world created or reset since then whole; a world removed since then is removed by the restore. It must run in main: called from a task running in a world it raises. `greycat restore` replaces the worlds of the store with those of the archive, and an archive made before worlds existed restores none.
 
 ### Identities and the server key
 
@@ -100,8 +119,8 @@ The backup does not hold the server key, `gcdata/security/private_key`, which si
 
 A plain `greycat restore` copies the blocks without decoding them, so a damaged block only shows when the server reads it. Two options decode them:
 
-- `--verify` (`GREYCAT_VERIFY`) decodes each block as it restores it, and stops with `corrupted block in backup ! block_id:<n>` at the first one that does not decode. It exits non-zero and leaves a partial `gcdata/`: restore again with `--repair`, or from another archive.
-- `--repair` (`GREYCAT_REPAIR`) decodes every block first, then restores the archive, resetting the nodes held by the blocks that do not decode. Each reset is printed on stdout (`repair: head 17 does not decode: its 128 nodes are reset`, `repair: node <ref> (head <h>, slot <s>) is reset: ...`), then a summary is logged.
+- `--verify` (`GREYCAT_VERIFY`) decodes each block as it restores it, those of every archive of a chain, and stops with `corrupted block in backup ! block_id:<n>` at the first one that does not decode. It exits non-zero and leaves a partial `gcdata/`: restore again with `--repair`, or from another archive.
+- `--repair` (`GREYCAT_REPAIR`) takes a full backup alone (`restore: --repair takes a full backup alone` for a delta). It decodes every block first, then restores the archive, resetting the nodes held by the blocks that do not decode. Each reset is printed on stdout (`repair: head 17 does not decode: its 128 nodes are reset`, `repair: node <ref> (head <h>, slot <s>) is reset: ...`), then a summary is logged.
 
 Both decode the blocks with the program of the archive. An archive whose program is in another `.gcp` format is restored by `--verify` without that check and with a warning, and the next `run` or `serve` rebuilds the program; `--repair` refuses it.
 

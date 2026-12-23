@@ -303,8 +303,8 @@ fn my_todos(): Array<Todo> {
 ```gcl
 @expose
 @permission("admin")
-fn restart() {
-    Runtime::backup_delta();
+fn backup_now(): String {
+    return Runtime::backup();
 }
 ```
 

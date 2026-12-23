@@ -351,7 +351,7 @@ typedef union {
 } gc_env_slot_t;
 ```
 
-`gc_env_options_offset_t` indexes the array `gc_host__options()` returns. The numbering is part of the SDK ABI — a new option is always added immediately before the `gc_env_options_len` marker, never in the middle:
+`gc_env_options_offset_t` indexes the array `gc_host__options()` returns. The numbering is part of the SDK ABI, and options have been inserted before existing ones (`__compiler`, then `__max_backup_deltas` / `__full`): always index by enumerator name, and rebuild plugins when the SDK changes:
 
 ```c
 typedef enum {
@@ -361,7 +361,7 @@ typedef enum {
     gc_env_options__reserved_2,
     gc_env_options__cache,
     gc_env_options__backup_path,
-    gc_env_options__max_backup_files,
+    gc_env_options__max_backup_fulls, // Renamed from __max_backup_files (upstream fe5bb1e21), same slot
     gc_env_options__defrag_ratio,
     /// Formerly `usage_step`: same slot, so the numbering below is unchanged.
     gc_env_options__metrics_host_step,
@@ -434,6 +434,8 @@ typedef enum {
     gc_env_options__native_load,     // New (upstream 9bafd68ea)
     gc_env_options__keep_store,      // New (upstream 9bafd68ea)
     gc_env_options__drop_credentials,// New (upstream 9bafd68ea)
+    gc_env_options__max_backup_deltas,// New (upstream fe5bb1e21) — inserted before io_threads, which moved up by two
+    gc_env_options__full,            // New (upstream fe5bb1e21)
     gc_env_options__io_threads,      // New (upstream 57512d579)
     // do not move that last one, it serves as an automatic length marker
     gc_env_options_len,
@@ -485,7 +487,10 @@ typedef enum {
 | `gc_env_options__native_load` | `--native_load` / `GREYCAT_NATIVE_LOAD` | `true` (`.b`) | **New.** Run the functions of `project.gcn` (the native code `greycat build --native` wrote) when present; such functions get `gc_program_function_t.has_native_body`. `run`, `test`, `serve`. |
 | `gc_env_options__keep_store` | `--keep_store` / `GREYCAT_KEEP_STORE` | `false` (`.b`) | **New.** `greycat test`: keep the store of a module whose test failed, and print where. |
 | `gc_env_options__drop_credentials` | `--drop_credentials` / `GREYCAT_DROP_CREDENTIALS` | `false` (`.b`) | **New.** `greycat restore` without the archive's passwords and tokens (which a missing or different `gcdata/security/private_key` cannot check). |
-| `gc_env_options__io_threads` | `--io_threads` / `GREYCAT_IO_THREADS` | `-1` (`.i64`; auto: `--workers`) | **New (upstream `57512d579`), appended.** Threads that write evicted blocks to the store zones while their tasks go on, and read ahead the blocks of walks over nodes. `0`: each task writes its blocks itself and reads only what it asks for. `run`, `serve`, `dev`, `test`. The slot keeps the raw option, so a negative value means auto. |
+| `gc_env_options__max_backup_fulls` | `--max_backup_fulls` / `GREYCAT_MAX_BACKUP_FULLS` | `3` (`.i64`) | **Renamed from `gc_env_options__max_backup_files`** (upstream `fe5bb1e21`; same slot, source-breaking; the CLI flag and `GREYCAT_MAX_BACKUP_FILES` are renamed too). Full backups kept in `backup_path`, each with its deltas. |
+| `gc_env_options__max_backup_deltas` | `--max_backup_deltas` / `GREYCAT_MAX_BACKUP_DELTAS` | `287` (`.i64`) | **New (upstream `fe5bb1e21`), inserted before `__io_threads`, not appended.** Deltas a backup chain holds before `Runtime::backup()` writes a full one again; `0`: every backup is a full one. |
+| `gc_env_options__full` | `--full` / `GREYCAT_FULL` | `false` (`.b`) | **New**, same. `greycat backup` writes a full backup (sets `max_backup_deltas` to 0); fails while a server holds the store. |
+| `gc_env_options__io_threads` | `--io_threads` / `GREYCAT_IO_THREADS` | `-1` (`.i64`; auto: `--workers`) | **New (upstream `57512d579`)**; its offset moved up by two at upstream `fe5bb1e21`. Threads that write evicted blocks to the store zones while their tasks go on, and read ahead the blocks of walks over nodes. `0`: each task writes its blocks itself and reads only what it asks for. `run`, `serve`, `dev`, `test`. The slot keeps the raw option, so a negative value means auto. |
 | `gc_env_options__request_ttl` | `--request_ttl` | `20s` | Now cancels an RPC request still queued **or running** after this long, like any task; it answers `503` with the reason. Background tasks are not subject to it. |
 
 ### Usage Examples
