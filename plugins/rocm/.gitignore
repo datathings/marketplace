@@ -1,4 +1,3 @@
-*.skill
 ROCm/
 rocm-examples/
 __pycache__/

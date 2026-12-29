@@ -1,4 +1,3 @@
-*.skill
 ggml-repo/
 __pycache__/
 *.pyc

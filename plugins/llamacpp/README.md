@@ -71,7 +71,6 @@ This skill automatically activates when you:
 ```
 plugins/llamacpp/                  # Plugin directory
 ├── README.md                      # This file - public documentation
-├── package.sh                     # Script to package skill into .skill file
 │
 ├── llama.cpp/                     # Upstream llama.cpp (separate git repo)
 │   ├── .git/                      # llama.cpp's own git history
@@ -108,12 +107,7 @@ The skill can be installed directly from [skillsmp.com](https://skillsmp.com).
    cd marketplace/plugins/llamacpp
    ```
 
-2. Package the skill:
-   ```bash
-   ./package.sh
-   ```
-
-3. Install the generated `llamacpp.skill` file in your skills directory.
+2. Copy `skills/llamacpp/` into your skills directory (`~/.claude/skills/` for Claude Code).
 
 ## Features
 
@@ -191,7 +185,6 @@ To update this skill for newer llama.cpp versions:
 2. **Analyze API changes** by reading `llama.cpp/include/llama.h`
 3. **Update skill documentation** in `llamacpp/references/` to match new API
 4. **Update version** in `llamacpp/SKILL.md` and `marketplace.json`
-5. **Re-package the skill** with `./package.sh`
 
 For a systematic update process, use the `/update` command in Claude Code.
 
@@ -206,27 +199,12 @@ Example queries:
 - "Show me how to implement chat with llama.cpp"
 - "How do I manage the KV cache for multiple sequences?"
 
-## Packaging the Skill
-
-To create a distributable `.skill` file:
-
-```bash
-./package.sh
-```
-
-This will create `llamacpp.skill` in the current directory. You can optionally specify an output directory:
-
-```bash
-./package.sh -o /path/to/output
-```
-
 ## Development
 
 ### Updating the Skill
 
 1. Modify files in the `llamacpp/` directory
-2. Re-package the skill: `./package.sh`
-3. Test with your AI assistant
+2. Test with your AI assistant
 
 ### File Organization
 

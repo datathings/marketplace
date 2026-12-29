@@ -103,15 +103,6 @@ The subagent should:
 **The subagent should return a summary** of: functions added, functions removed, signatures
 changed, and any breaking changes — so the main context can report the outcome.
 
-### 7. Package Updated Skill
-
-```bash
-# From repo root
-./package.sh pandapower
-```
-
-This creates `skills/pandapower.skill`.
-
 ## Key Considerations
 
 - **Source of truth**: Always derive function signatures from `pandapower/__init__.py` (public exports) and the key source modules
@@ -128,4 +119,3 @@ This creates `skills/pandapower.skill`.
 - ✅ All removed functions are deleted from documentation
 - ✅ All signatures match the source code exactly
 - ✅ Code examples in `workflows.md` are valid
-- ✅ Package builds successfully with `./package.sh pandapower`

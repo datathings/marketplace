@@ -113,15 +113,6 @@ The subagent should:
 **The subagent should return a summary** of: API additions, removals, changed signatures,
 new libraries covered, and the updated CUDA toolkit version — so the main context can report the outcome.
 
-### 7. Package Updated Skill
-
-```bash
-# From repo root
-./package.sh cuda
-```
-
-This creates `skills/cuda.skill`.
-
 ## Key Considerations
 
 - **Source of truth**: Derive signatures from sample `.cu`/`.cpp` files, not secondary docs
@@ -141,4 +132,3 @@ This creates `skills/cuda.skill`.
 - ✅ All removed/deprecated patterns are deleted from documentation
 - ✅ All signatures match sample code exactly
 - ✅ Code examples in workflows.md compile with updated CUDA version
-- ✅ Package builds successfully with `./package.sh cuda`

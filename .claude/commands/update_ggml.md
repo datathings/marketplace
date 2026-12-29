@@ -116,14 +116,6 @@ Cross-reference each reference file against the corresponding header:
 # e.g.: "description": "ggml <NEW_TAG> C tensor library skill — ..."
 ```
 
-### 9. Package Updated Skill
-
-```bash
-./package.sh ggml
-```
-
-This creates `skills/ggml.skill`.
-
 ## Key Considerations
 
 - **Source of truth**: Always derive signatures from the `include/*.h` headers, not secondary docs or examples
@@ -141,4 +133,3 @@ This creates `skills/ggml.skill`.
 - ✅ All signatures match headers exactly
 - ✅ Code examples in workflows.md are valid for new API
 - ✅ plugin.json version and description updated
-- ✅ Package builds successfully with `./package.sh ggml`

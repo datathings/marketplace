@@ -71,7 +71,6 @@ This skill automatically activates based on context. The AI assistant will use t
 ```
 plugins/greycat-c/
 ├── README.md               # This file
-├── package.sh              # Script to package the skill
 └── skills/greycat-c/       # Skill files
     ├── SKILL.md            # Main skill entry point (concise overview)
     └── references/
@@ -81,12 +80,10 @@ plugins/greycat-c/
 
 ## Installation
 
-### Option 1: Clone and Package
+### Option 1: Clone and Copy
 ```bash
 git clone https://github.com/datathings/marketplace.git
-cd marketplace/plugins/greycat-c
-./package.sh
-# Install the greycat-c.skill file to your skills directory
+cp -r marketplace/plugins/greycat-c/skills/greycat-c ~/.claude/skills/
 ```
 
 ### Option 2: Install from Marketplace
@@ -125,8 +122,7 @@ This skill follows AI skill best practices:
 
 1. Edit files in `greycat-c/` directory
 2. Update version in `marketplace.json` if publishing
-3. Run `./package.sh` to create the distributable `.skill` file
-4. Test the packaged skill before publishing
+3. Test the skill before publishing
 
 ## License
 

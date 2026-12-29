@@ -1,4 +1,3 @@
-*.skill
 cuda-samples/
 CUDALibrarySamples/
 __pycache__/

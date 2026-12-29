@@ -28,7 +28,7 @@ plugins/<skill-name>/
 │       └── workflows.md         # Working examples
 ├── <repo-dir>/                  # Standalone git clone (gitignored)
 │   └── .git/
-└── .gitignore                   # Ignores *.skill and <repo-dir>/
+└── .gitignore                   # Ignores <repo-dir>/
 ```
 
 ---
@@ -258,7 +258,6 @@ Create `plugins/<skill-name>/.claude-plugin/plugin.json`:
 Create `plugins/<skill-name>/.gitignore` to exclude the standalone git clone:
 
 ```
-*.skill
 <repo-dir>/
 __pycache__/
 *.pyc
@@ -319,31 +318,14 @@ Categories: `GreyCat Technology`, `Agentic AI`, `High Performance Math & GPU`, `
 - Key capability 2
 ```
 
-**4. Standalone Skill Files list** (`## Standalone Skill Files`):
-```markdown
-├── <skill-name>.skill     # <short description>
-```
-
-**5. Links section** (`## Links`) — add the upstream GitHub repository:
+**4. Links section** (`## Links`) — add the upstream GitHub repository:
 ```markdown
 - **<Library Name>**: https://github.com/<org>/<repo>
 ```
 
 Insert it near other libraries in the same category for consistency.
 
-### 10. Package the Skill
-
-```bash
-# From repo root — package.sh auto-discovers all skills in plugins/*/skills/*/
-./package.sh "$SKILL_NAME"
-```
-
-This creates `skills/<skill-name>.skill`. Fix any validation errors reported.
-
-> **Note:** `package.sh` and `bump-version.sh` both auto-discover plugins via directory
-> globs — no manual edits to those scripts are needed.
-
-### 11. Create Update Command
+### 10. Create Update Command
 
 Create `.claude/commands/update_<skill_name>.md` following the same pattern as
 `update-llamacpp.md` and `update-blas-lapack.md`. Tailor it to the specific library
@@ -440,14 +422,6 @@ Update the following files in `skills/<skill-name>/references/`:
 - Ensure signatures match exactly
 - Verify all new public API functions are documented
 
-### 7. Package Updated Skill
-
-\`\`\`bash
-./package.sh <skill-name>
-\`\`\`
-
-This creates `skills/<skill-name>.skill`.
-
 ## Key Considerations
 
 - **Source of truth**: Always derive signatures from <source files>, not secondary docs
@@ -463,7 +437,6 @@ This creates `skills/<skill-name>.skill`.
 - ✅ All removed functions are deleted from documentation
 - ✅ All signatures match source-of-truth exactly
 - ✅ Code examples in workflows.md are valid
-- ✅ Package builds successfully with `./package.sh <skill-name>`
 ```
 
 Fill in all `<placeholders>` with the actual values for the specific library.
@@ -487,9 +460,8 @@ Fill in all `<placeholders>` with the actual values for the specific library.
 - [ ] `skills/<skill-name>/SKILL.md` has valid YAML frontmatter with `name` and `description`
 - [ ] `references/` contains at minimum one API file and `workflows.md`
 - [ ] `plugin.json` is valid JSON with all required fields
-- [ ] `.gitignore` excludes the cloned repo directory and `*.skill`
+- [ ] `.gitignore` excludes the cloned repo directory
 - [ ] `.claude-plugin/marketplace.json` includes the new plugin entry
 - [ ] `marketplace.json` (legacy) includes the new skill entry
-- [ ] `README.md` updated in all five locations (plugins table, category install command, plugin details, standalone skill files list, links section)
-- [ ] `./package.sh <skill-name>` runs successfully and produces `skills/<skill-name>.skill`
+- [ ] `README.md` updated in all four locations (plugins table, category install command, plugin details, links section)
 - [ ] `.claude/commands/update_<skill_name>.md` created with library-specific update instructions

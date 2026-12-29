@@ -8,14 +8,14 @@ The plugins here bring that stack to your AI agent: GreyCat's runtime and langua
 
 **Install GreyCat:**
 
-Linux, Mac or FreeBSD (x64, arm64):
+Linux or Mac (x64, arm64):
 ```bash
-curl -fsSL https://get.greycat.io/install.sh | bash -s dev
+curl -fsSL https://registry.greycat.io/install.sh | bash -s dev
 ```
 
 Windows (x64, arm64):
 ```powershell
-iwr https://get.greycat.io/install_dev.ps1 -useb | iex
+& ([scriptblock]::Create((irm https://registry.greycat.io/install.ps1))) -Branch dev
 ```
 
 **⚠️ Important: Restart your terminal after installing GreyCat**
@@ -48,21 +48,21 @@ Use your greycat skill to create a GreyCat backend with Country, City, Street, H
 | Plugin | Category | Type | Version | Description |
 |--------|----------|------|---------|-------------|
 | ***GreyCat Technology*** | | | | |
-| [**greycat**](#greycat) | GreyCat Technology | Skill | 3.3.7 | Full-stack GreyCat development — GCL language, graph persistence, LSP, frontend integration |
-| [**greycat-c**](#greycat-c) | GreyCat Technology | Skill | 3.3.7 | GreyCat C API and Standard Library for native development |
+| [**greycat**](#greycat) | GreyCat Technology | Skill | 3.3.8 | Full-stack GreyCat development — GCL language, graph persistence, LSP, frontend integration |
+| [**greycat-c**](#greycat-c) | GreyCat Technology | Skill | 3.3.8 | GreyCat C API and Standard Library for native development |
 | ***Agentic AI*** | | | | |
-| [**llamacpp**](#llamacpp) | Agentic AI | Skill | 3.3.7 | llama.cpp C API reference (163 functions) for local LLM inference |
-| [**ggml**](#ggml) | Agentic AI | Skill | 3.3.7 | ggml C tensor library (560+ functions) for graph computation, GGUF I/O, multi-backend inference, and ML training |
-| [**vllm**](#vllm) | Agentic AI | Skill | 3.3.7 | vLLM v0.16.0 — high-throughput Python LLM inference with offline batch, OpenAI-compatible server, LoRA adapters, multimodal inputs, and structured outputs |
-| [**ollama**](#ollama) | Agentic AI | Skill | 3.3.7 | Ollama v0.16.3 — run and interact with local LLMs via REST API (chat, generate, embed, model management) |
+| [**llamacpp**](#llamacpp) | Agentic AI | Skill | 3.3.8 | llama.cpp C API reference (163 functions) for local LLM inference |
+| [**ggml**](#ggml) | Agentic AI | Skill | 3.3.8 | ggml C tensor library (560+ functions) for graph computation, GGUF I/O, multi-backend inference, and ML training |
+| [**vllm**](#vllm) | Agentic AI | Skill | 3.3.8 | vLLM v0.16.0 — high-throughput Python LLM inference with offline batch, OpenAI-compatible server, LoRA adapters, multimodal inputs, and structured outputs |
+| [**ollama**](#ollama) | Agentic AI | Skill | 3.3.8 | Ollama v0.16.3 — run and interact with local LLMs via REST API (chat, generate, embed, model management) |
 | ***High Performance Math & GPU*** | | | | |
-| [**blas_lapack**](#blas_lapack) | High Performance Math & GPU | Skill | 3.3.7 | CBLAS & LAPACKE C API reference (1284 functions) for numerical linear algebra |
-| [**cuda**](#cuda) | High Performance Math & GPU | Skill | 3.3.7 | NVIDIA CUDA C/C++ — Runtime API, cuBLAS, cuFFT, cuSPARSE, cuRAND, cuSolver, Thrust, Cooperative Groups |
-| [**opencl**](#opencl) | High Performance Math & GPU | Skill | 3.3.7 | OpenCL SDK (Khronos) — cross-platform GPU/CPU parallel computing, C API (~60 functions), C++ wrapper (opencl.hpp), SDK utilities |
-| [**rocm**](#rocm) | High Performance Math & GPU | Skill | 3.3.7 | AMD ROCm 7.2.0 — HIP kernel development, rocBLAS/rocFFT/rocRAND/rocSOLVER libraries, profiling, and CUDA-to-HIP porting |
+| [**blas_lapack**](#blas_lapack) | High Performance Math & GPU | Skill | 3.3.8 | CBLAS & LAPACKE C API reference (1284 functions) for numerical linear algebra |
+| [**cuda**](#cuda) | High Performance Math & GPU | Skill | 3.3.8 | NVIDIA CUDA C/C++ — Runtime API, cuBLAS, cuFFT, cuSPARSE, cuRAND, cuSolver, Thrust, Cooperative Groups |
+| [**opencl**](#opencl) | High Performance Math & GPU | Skill | 3.3.8 | OpenCL SDK (Khronos) — cross-platform GPU/CPU parallel computing, C API (~60 functions), C++ wrapper (opencl.hpp), SDK utilities |
+| [**rocm**](#rocm) | High Performance Math & GPU | Skill | 3.3.8 | AMD ROCm 7.2.0 — HIP kernel development, rocBLAS/rocFFT/rocRAND/rocSOLVER libraries, profiling, and CUDA-to-HIP porting |
 | ***Power Grid Management*** | | | | |
-| [**pandapower**](#pandapower) | Power Grid Management | Skill | 3.3.7 | pandapower v3.4.0 — Python power systems analysis with AC/DC power flow, OPF, short circuit (IEC 60909), state estimation, and visualization |
-| [**powergridmodel**](#powergridmodel) | Power Grid Management | Skill | 3.3.7 | power-grid-model v1.13.10 — high-performance Python library for steady-state distribution power system analysis: power flow, state estimation, and IEC 60909 short-circuit calculations |
+| [**pandapower**](#pandapower) | Power Grid Management | Skill | 3.3.8 | pandapower v3.4.0 — Python power systems analysis with AC/DC power flow, OPF, short circuit (IEC 60909), state estimation, and visualization |
+| [**powergridmodel**](#powergridmodel) | Power Grid Management | Skill | 3.3.8 | power-grid-model v1.13.10 — high-performance Python library for steady-state distribution power system analysis: power flow, state estimation, and IEC 60909 short-circuit calculations |
 
 ---
 
@@ -114,7 +114,7 @@ claude plugin install powergridmodel@datathings
 
 #### greycat
 
-Activates on `.gcl` files and GreyCat projects. Provides:
+Activates on `.gcl` files and GreyCat projects. The skill itself is the one installed with GreyCat (`lib/std/skills/`), so it always matches the version of the project. Provides:
 - GCL syntax, types, decorators (@expose, @permission, @volatile)
 - Indexed collections (nodeIndex, nodeList, nodeTime, nodeGeo)
 - Concurrency patterns (Jobs, await)
@@ -198,34 +198,6 @@ power-grid-model (v1.13.10) — high-performance Python/C++ library for steady-s
 
 ---
 
-## Standalone Skill Files
-
-The `./skills/` folder contains pre-packaged `.skill` files (zip archives) for use with other AI tools or manual installation:
-
-```
-skills/
-├── greycat.skill       # GreyCat full-stack development
-├── greycat-c.skill     # GreyCat C API reference
-├── llamacpp.skill      # llama.cpp C API reference
-├── blas_lapack.skill   # CBLAS & LAPACKE C API reference
-├── ggml.skill          # ggml C tensor library
-├── cuda.skill          # NVIDIA CUDA C/C++ GPU programming
-├── opencl.skill        # OpenCL cross-platform GPU/CPU parallel computing
-├── rocm.skill          # AMD ROCm GPU computing (HIP + libraries)
-├── pandapower.skill    # pandapower Python power systems analysis
-├── powergridmodel.skill  # power-grid-model Python distribution power system analysis
-├── vllm.skill          # vLLM high-throughput Python LLM inference
-└── ollama.skill        # Ollama local LLM runtime REST API
-```
-
-Each `.skill` file contains a `SKILL.md` with instructions and optional `references/` documentation. To regenerate:
-
-```bash
-./package.sh           # Interactive skill selection
-./package.sh -a        # Package all skills
-./package.sh greycat   # Package specific skill
-```
-
 ## Configuration
 
 Add to `.claude/settings.json` (project or `~/.claude/settings.json` for global):
@@ -268,15 +240,6 @@ Update all plugin versions at once:
 ```bash
 ./bump-version.sh           # Show current versions
 ./bump-version.sh 1.3.0     # Bump all plugins to 1.3.0
-```
-
-### Package Skills
-
-Generate standalone `.skill` files for distribution:
-```bash
-./package.sh                # Interactive skill selection
-./package.sh -a             # Package all skills
-./package.sh greycat        # Package specific skill
 ```
 
 ### Native GreyCat C Libraries

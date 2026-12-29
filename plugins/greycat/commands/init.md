@@ -370,7 +370,7 @@ var pts: Table<any?> = nodeTime::sample([series], start, end, 1000, SamplingMode
 
 **Typed CSV**:
 ```gcl
-// Use the Csv:: module (CsvFormat is non-generic). See reference/stdlib.md for full surface.
+// Use the Csv:: module (CsvFormat is non-generic). See lib/std/skills/reference/stdlib.md for full surface.
 var fmt = CsvFormat {};                                  // configure separator, quote, header, etc.
 var stats = Csv::analyze(["./data.csv"], fmt);           // schema inference
 var table = Csv::sample(["./data.csv"], fmt, 1000);      // first 1000 rows into a Table

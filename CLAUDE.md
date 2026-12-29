@@ -18,7 +18,7 @@ The marketplace follows a two-level structure:
 **Skill Plugins** (greycat, greycat-c, llamacpp):
 - `skills/<name>/SKILL.md` - entry point with YAML frontmatter (`name`, `description`)
 - `skills/<name>/references/` - detailed docs loaded on-demand
-- `package.sh` - creates `.skill` distribution (zip with .skill extension)
+- `greycat` is the exception: its `SKILL.md` only points to the skill installed with GreyCat (`lib/std/skills/`), never copy documentation into it
 
 **LSP Plugins** (greycat-lsp):
 - `lspServers` in `plugin.json` - LSP server configuration (command, args, transport)
@@ -26,22 +26,12 @@ The marketplace follows a two-level structure:
 
 ## Commands
 
-### Package skills
-```bash
-./package.sh                     # Interactive skill selection
-./package.sh -a                  # Package all skills to ./skills/
-./package.sh greycat             # Package a specific skill by name
-./package.sh -s llamacpp         # Same as above (explicit flag)
-./package.sh -c -a               # Clean existing before packaging all
-./package.sh -o /output/dir -a   # Custom output directory
-```
-
 ### Update skills (sync with upstream libs)
 
 Maintenance commands live at the **marketplace root** in `.claude/commands/`:
 
 ```bash
-/update_greycat          # Sync the greycat and greycat-c skills with upstream ../greycat
+/update_greycat          # Sync the greycat-c skill with upstream ../greycat
 /update_llamacpp         # Sync with upstream llama.cpp release
 ```
 
@@ -76,7 +66,7 @@ greycat lsp                      # Start LSP server
      "version": "1.0.0"
    }
    ```
-3. For skills: create `skills/<skill>/SKILL.md` with frontmatter + `package.sh`
+3. For skills: create `skills/<skill>/SKILL.md` with frontmatter
 4. For LSP: add `lspServers` config in `plugin.json`
 
 ## Skill Development Rules

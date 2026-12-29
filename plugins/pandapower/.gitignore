@@ -1,4 +1,3 @@
-*.skill
 pandapower-repo/
 __pycache__/
 *.pyc

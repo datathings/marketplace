@@ -96,14 +96,6 @@ The subagent should:
 **The subagent should return a summary** of: functions added, functions removed, signatures
 changed, and any breaking changes — so the main context can report the outcome.
 
-### 7. Package Updated Skill
-
-```bash
-./package.sh opencl
-```
-
-This creates `skills/opencl.skill`.
-
 ## Key Considerations
 
 - **Source of truth**: Always derive C signatures from `cl.h` and `cl_ext.h`, C++ from `opencl.hpp` — not secondary docs
@@ -120,4 +112,3 @@ This creates `skills/opencl.skill`.
 - ✅ All removed functions are deleted from documentation
 - ✅ All signatures match source-of-truth exactly
 - ✅ Code examples in workflows.md are valid
-- ✅ Package builds successfully with `./package.sh opencl`

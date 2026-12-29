@@ -9,8 +9,7 @@ This command updates the llama.cpp library to the latest version and synchronize
 ```
 plugins/llamacpp/
 ├── skills/llamacpp/           # Skill content (SKILL.md and references/)
-├── llama.cpp/                 # Upstream repo clone (NOT a submodule)
-└── package.sh                 # Packaging script
+└── llama.cpp/                 # Upstream repo clone (NOT a submodule)
 ```
 
 The `llama.cpp/` directory is a **standalone git clone** from https://github.com/ggml-org/llama.cpp - updated independently via `git fetch` and `git checkout <tag>`.
@@ -103,15 +102,6 @@ The subagent should:
 **The subagent should return a summary** of: functions added, functions removed, signatures
 changed, and any breaking changes — so the main context can report the outcome.
 
-### 7. Package Updated Skill
-
-```bash
-# From repo root
-./package.sh llamacpp
-```
-
-This creates `skills/llamacpp.skill`.
-
 ## Key Considerations
 
 - **Function Signatures**: Always verify exact signatures - parameter order, types, and names must match
@@ -129,4 +119,3 @@ This creates `skills/llamacpp.skill`.
 - ✅ All deprecated functions are removed from documentation
 - ✅ All function signatures match the headers exactly
 - ✅ Code examples in workflows.md are updated and valid
-- ✅ Package builds successfully with `./package.sh llamacpp`

@@ -96,14 +96,6 @@ The subagent should:
 
 **The subagent should return a summary** of: APIs added, removed, signatures changed, and any breaking changes.
 
-### 7. Package Updated Skill
-
-```bash
-./package.sh vllm
-```
-
-This creates `skills/vllm.skill`.
-
 ## Key Considerations
 
 - **Source of truth**: Always derive signatures from `llm.py` and `sampling_params.py`, not secondary docs or docstrings
@@ -121,4 +113,3 @@ This creates `skills/vllm.skill`.
 - ✅ All removed functions are deleted from documentation
 - ✅ All signatures match source-of-truth exactly
 - ✅ Code examples in workflows.md are valid
-- ✅ Package builds successfully with `./package.sh vllm`

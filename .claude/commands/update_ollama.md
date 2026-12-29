@@ -99,15 +99,6 @@ The subagent should:
 **The subagent should return a summary** of: endpoints added, endpoints removed, fields
 changed, and any breaking changes — so the main context can report the outcome.
 
-### 7. Package Updated Skill
-
-```bash
-# From repo root
-./package.sh ollama
-```
-
-This creates `skills/ollama.skill`.
-
 ## Key Considerations
 
 - **Source of truth**: Always derive endpoint specs from `docs/api.md` and `api/types.go`, not secondary docs
@@ -124,4 +115,3 @@ This creates `skills/ollama.skill`.
 - ✅ All removed endpoints/fields are deleted from documentation
 - ✅ All request/response fields match `api/types.go` exactly
 - ✅ Code examples in workflows.md are valid
-- ✅ Package builds successfully with `./package.sh ollama`

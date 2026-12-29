@@ -109,14 +109,6 @@ Update the following files in `skills/powergridmodel/references/`:
 - Verify all new public API members are documented
 - Check that numpy dtype definitions for component arrays are accurate
 
-### 7. Package Updated Skill
-
-```bash
-./package.sh powergridmodel
-```
-
-This creates `skills/powergridmodel.skill`.
-
 ## Key Considerations
 
 - **Source of truth**: Always derive signatures from Python source files, not docs
@@ -135,4 +127,3 @@ This creates `skills/powergridmodel.skill`.
 - ✅ All removed functions are deleted from documentation
 - ✅ All signatures match source exactly
 - ✅ Code examples in workflows.md are valid
-- ✅ Package builds successfully with `./package.sh powergridmodel`

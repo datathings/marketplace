@@ -106,14 +106,6 @@ The subagent should:
 **The subagent should return a summary** of: new features added, deprecated APIs removed,
 signature changes, and any breaking changes — so the main context can report the outcome.
 
-### 7. Package Updated Skill
-
-```bash
-./package.sh rocm
-```
-
-This creates `skills/rocm.skill`.
-
 ## Key Considerations
 
 - **Source of truth**: Derive patterns and APIs from `rocm-examples/` (official AMD examples), not secondary docs
@@ -132,4 +124,3 @@ This creates `skills/rocm.skill`.
 - ✅ All removed/deprecated functions are deleted from documentation
 - ✅ All signatures and patterns match new examples exactly
 - ✅ Code examples in workflows.md are valid for the new version
-- ✅ Package builds successfully with `./package.sh rocm`

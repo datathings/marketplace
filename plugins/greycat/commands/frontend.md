@@ -37,7 +37,7 @@ Example: `/greycat:frontend lighthouse seo` audits only §6 + §7.
 
 Any lens not run — out of scope or unmet prerequisites — must appear in the Output as `SKIPPED: <reason>`, never silently omitted (a silent skip reads as "passed").
 
-Read [reference/webapp.md](../skills/greycat/reference/webapp.md) for the full prescribed toolchain, layout, and integration contract — this review checks against exactly that, with one deviation: **the frontend source dir is `frontend/`, not `app/`** (the `~` alias maps to `frontend/`).
+Read `lib/std/skills/reference/webapp.md` in the project (`~/.greycat/lib/std/skills/reference/webapp.md` when it is not there) for the full prescribed toolchain, layout, and integration contract — this review checks against exactly that, with one deviation: **the frontend source dir is `frontend/`, not `app/`** (the `~` alias maps to `frontend/`).
 
 ---
 

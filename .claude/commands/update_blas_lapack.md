@@ -110,15 +110,6 @@ The subagent should:
 **The subagent should return a summary** of: routines added, routines removed, signatures
 changed, precision variants affected, and any breaking changes.
 
-### 7. Package Updated Skill
-
-```bash
-# From repo root
-./package.sh blas_lapack
-```
-
-This creates `skills/blas_lapack.skill`.
-
 ## Key Considerations
 
 - **Function Signatures**: Always verify exact signatures from the headers - parameter order, types, and names must match
@@ -137,4 +128,3 @@ This creates `skills/blas_lapack.skill`.
 - ✅ All removed functions are removed from documentation
 - ✅ All function signatures match the headers exactly
 - ✅ Code examples in workflows.md compile with standard CBLAS/LAPACKE
-- ✅ Package builds successfully with `./package.sh blas_lapack`
