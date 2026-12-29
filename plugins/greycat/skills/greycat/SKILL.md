@@ -91,7 +91,8 @@ my-project/
 ├── bin/                     # `greycat install` populates with the pinned core binary
 ├── lib/                     # `greycat install` populates from @library pragmas
 │   ├── std/                 # the stdlib
-│   └── ssl/                 # comes with std: the OpenSSL bin/greycat loads, its headers, openssl.cmake
+│   ├── ssl/                 # comes with std: the OpenSSL bin/greycat loads, its headers, openssl.cmake
+│   └── project/native/      # `greycat build --native` writes it: the project compiled to native code
 ├── src/                     # @include("src"); — your code
 ├── test/                    # @include("test"); — *_test.gcl stripped by `greycat build`
 ├── files/                   # served at /files/<user_name>/... — user uploads
@@ -108,6 +109,7 @@ greycat install     # download libs + pinned core binary; --bump first rewrites 
 greycat serve       # build + run as long-lived HTTP server (port 8080 by default; --tls or --acme for HTTPS)
 greycat dev         # serve + spawn a frontend watcher (vp/vite/--with=<cmd>)
 greycat run [fn]    # build + run `fn` (default: `main`). One-shot.
+greycat call fn a b # call `fn` on a running server as a task, print the answer
 greycat repl        # prompt of calls on a running server, answers kept in variables
 greycat test        # build + run every @test function
 greycat build       # produce project.gcp (strips *_test.gcl)

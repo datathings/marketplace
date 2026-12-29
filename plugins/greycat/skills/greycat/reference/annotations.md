@@ -4,7 +4,7 @@ Every annotation, every modifier, with semantics and where each one is valid.
 
 ## Contents
 
-- Module pragmas (`@library`, `@include`, `@permission`, `@role`, `@function_permission`)
+- Module pragmas (`@library`, `@include`, `@permission`, `@role`, `@function_permission`, and `@generic_types` and `@specializations` of a library header)
 - Declaration annotations (`@expose`, `@permission`, `@reserved`, `@test`, `@tag`)
 - Type-shape annotations (`@volatile`)
 - Attribute annotations (`@format`, `@precision`)
@@ -59,6 +59,9 @@ Recursively loads every `.gcl` file under `<project_dir>/<path>/`. **MUST** appe
 
 Include roots must not overlap: reaching the same module twice is a resolution error (module `<name>` is already declared). Loading order does not affect resolution — visibility is whole-graph.
 
+### `@generic_types` and `@specializations`
+
+Written by `greycat build --native --lib=<name>` at the top of the headers of a library, `lib/<name>/native/*.gcl`, and refused in any other module: never write them by hand. See [cli.md](cli.md#native-code).
 ### `@permission("name", "description")`
 
 Declares a named permission that can be used by `@permission` annotations on functions.
@@ -67,10 +70,9 @@ Declares a named permission that can be used by `@permission` annotations on fun
 @permission("public", "Default permission, attached to anonymous callers");
 @permission("admin", "Full administrative access");
 @permission("api", "Access to exposed functions");
-@permission("debug", "Low-level graph manipulation");
 ```
 
-The std library declares the four canonical permissions above (`public`, `admin`, `api`, `debug`). User code may add custom ones.
+The std library declares these three and `world`, `files:read`, `files:write`, `tasks:read`, `tasks:cancel` (see [identity.md](identity.md#identity-and-permissions)). User code may add custom ones.
 
 ### `@role("name", "perm1", "perm2", ...)`
 
@@ -78,7 +80,7 @@ Declares a named role as a set of permissions.
 
 ```gcl
 @role("public", "public");
-@role("admin", "public", "admin", "api", "debug");
+@role("admin", "public", "admin", "api");
 @role("user", "public", "api");
 ```
 
@@ -119,7 +121,7 @@ fn mcp_initialize(params: McpInitializeParams): McpInitializeResult {}
 // stdlib uses this for the MCP protocol
 ```
 
-A function with `@expose` is reachable from outside the runtime, even if no other code calls it.
+A function with `@expose` is reachable from outside the runtime, even if no other code calls it. Without it, a function answers `404` over HTTP to every caller but one whose role holds `admin`, who may call any function: see [http.md, Calling a method on an instance](http.md#calling-a-method-on-an-instance). So `@expose` is what other callers can reach, not a way to keep a function from an admin.
 
 An exposed function cannot be generic, nor can an exposed `static` function name a generic parameter of its type: no
 request gives the type, so both are compile errors. Write the type out, as in `fn wrap(x: any?): Array`.
@@ -146,7 +148,7 @@ fn current_user(): Identity {}            // any authenticated api caller
 fn ping(): String {}                      // anyone, including anonymous
 ```
 
-Without `@permission`, an `@expose` function defaults to requiring `api` (authenticated callers).
+Without `@permission`, an `@expose` function defaults to requiring `api` (authenticated callers). A caller holding `admin` passes every `@permission` over HTTP.
 
 ### `@reserved`
 
@@ -186,7 +188,7 @@ Recognized tag names:
 
 Tags are additive — stacking `@tag("mcp", "openapi")` is equivalent to `@tag("mcp")` + `@tag("openapi")`. Unknown tag names parse fine and are exposed reflectively, but have no built-in semantics.
 
-`@tag` has no effect on functions without `@expose` — non-exposed functions are not reachable over HTTP/RPC regardless of tags.
+`@tag` has no effect on functions without `@expose`: a function that is not exposed is in neither the OpenAPI document nor the MCP tools, whatever its tags.
 
 ### `@test`
 

@@ -34,7 +34,7 @@ Declares a dependency on a library named `name` at version `version`. Resolution
 1. Look for `<project>/lib/<name>/` and use it if present.
 2. For `name == "std"` only: fall back to the `lib/std/` of the install the `greycat` binary runs from, beside its `bin/` (`~/.greycat/lib/std/` for the default install). Without either, compiling fails with `unresolved module`, which `greycat install` passes over to fetch std.
 
-A library directory has no entrypoint: every `.gcl` file under `<project>/lib/<name>/` is loaded recursively. A library must therefore not contain a `project.gcl` of its own — it would collide with the consuming project's entrypoint module (module `project` is already declared). Library modules may carry their own `@library` pragmas, so transitive dependencies resolve and the closure stays whole-graph.
+A library directory has no entrypoint: every `.gcl` file under `<project>/lib/<name>/` is loaded recursively, except those under `lib/<name>/native/`, the headers of a library shipped without its sources, which are loaded instead when the directory holds no other `.gcl` ([cli.md](cli.md#native-code)). A library must therefore not contain a `project.gcl` of its own — it would collide with the consuming project's entrypoint module (module `project` is already declared). No library may be named `project` either: `lib/project/` holds the project's compiled files, and `@library("project", ...)` fails with ``library `project` is reserved: it is the name of the project's compiled files in lib/project/``. Library modules may carry their own `@library` pragmas, so transitive dependencies resolve and the closure stays whole-graph.
 
 The version string is recorded but not used for resolution-time conflict detection — the loader trusts whatever lives at the resolved path. Mismatches surface as lang errors at use sites (missing types, signature drift).
 
@@ -158,6 +158,7 @@ my-project/
 │   └── greycat              # the pinned core binary for this project's std version
 ├── lib/                     # populated by `greycat install` — gitignored
 │   ├── installed            # name=version cache; tracks what `install` has already done
+│   ├── project/native/      # written by `greycat build --native`: the compiled project and libraries
 │   └── std/
 │       ├── core.gcl
 │       ├── io.gcl
@@ -184,7 +185,7 @@ Conventions:
 
 - One `project.gcl` per project, at the root.
 - `bin/` is populated by `greycat install` — gitignored. It holds `greycat`, which loads OpenSSL (`libssl.3` and `libcrypto.3`: `.dylib` on macOS, `.so` on Linux, `-3-x64.dll` on Windows) from `lib/ssl/` next to `bin/`. The binary does not start without them, so deploy `bin/` together with `lib/ssl/`, and after deleting `lib/` run `greycat install` before any other command. When a `bin/greycat` exists, the system `greycat` re-execs into it (set `GREYCAT_NO_REDIRECT=true` to bypass); `install` and `upgrade` never do.
-- `lib/` is populated by `greycat install` — gitignored. `lib/installed` is the install cache, do not commit. `lib/ssl/` comes with `std`: the OpenSSL the binary loads, its headers and `openssl.cmake`, which native libraries build with.
+- `lib/` is populated by `greycat install` — gitignored. `lib/installed` is the install cache, do not commit. `lib/ssl/` comes with `std`: the OpenSSL the binary loads, its headers and `openssl.cmake`, which native libraries build with. `lib/project/native/` is not installed but built: `greycat build --native` writes the project's functions compiled to native code there, with those of the libraries it compiles from their sources, and the headers of the project ([cli.md](cli.md#native-code)). `greycat install` leaves it alone, `--prune` included, and a deploy of a native build ships it with the rest of `lib/`.
 - `src/` for application code.
 - `files/` and `gcdata/` are runtime-managed and gitignored.
 - `webroot/` for public assets served by the HTTP server. A library can ship its own assets in

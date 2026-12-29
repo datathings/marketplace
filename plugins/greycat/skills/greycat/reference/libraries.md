@@ -11,6 +11,7 @@ Libraries are published to `registry.greycat.io` and pulled into a project with 
 - Reading a library's skill
 - Branch and version
 - Tiers and tokens
+- A library with C natives
 
 ## Libraries worth knowing
 
@@ -72,7 +73,7 @@ After `greycat install`, the same files are on disk:
 - `lib/<name>/README.md` - prose overview. Read it when there is no skill.
 - `lib/<name>/<name>.gcl` - the declarations, each with a `///` doc comment. The last resort, and always the ground truth.
 
-A library may also carry `lib/<name>/webroot/`, static assets served at `/` alongside the project's own `webroot/`. See [files.md](files.md) for the resolution order. `std` follows the same layout: the installed copy carries `lib/std/skills/SKILL.md` plus a `skills/reference/` directory beside it, and this very file is one of its pages. `lang` installs a shared object and has no skill.
+A library may also carry two native files: its C natives, `lib/<name>/<name>.dylib` (`.so` on Linux, `.dll` on Windows), and its GCL functions compiled to native code, `lib/<name>/native/<name>.dylib`, which every program using it runs natively. A library may ship its headers, `lib/<name>/native/*.gcl`, and the compiled file in place of its sources: the program compiles against the headers and runs the functions of the library from the compiled file, which holds their native code and no bytecode. See [cli.md](cli.md#native-code). A library may also carry `lib/<name>/webroot/`, static assets served at `/` alongside the project's own `webroot/`. See [files.md](files.md) for the resolution order. `std` follows the same layout: the installed copy carries `lib/std/skills/SKILL.md` plus a `skills/reference/` directory beside it, and this very file is one of its pages. `lang` installs a shared object and has no skill.
 
 ## Branch and version
 
@@ -124,3 +125,19 @@ Every package sits in a tier, which decides who may download its archives. The c
 | `pro`       | `granted`       | Only the accounts the tier is granted to.                 |
 
 `tier.can_read` in a package says whether the caller may download it, so a search sent with the token shows what `greycat install` will be allowed to fetch. A `401` from `install` on a library outside `toolchain` means it needs a token. `greycat login` stores one in `~/.greycat/registry_token`, and `GREYCAT_REGISTRY` points the CLI at another registry (see [cli.md](cli.md#registries)).
+
+## A library with C natives
+
+A library whose `native fn` are written in C builds them with its own CMake into one file, `lib/<name>/<name>.dylib` (`.so` on Linux, `.dll` on Windows). `greycat codegen c` writes `src/nativegen.c`, which links the natives and defines `gc_library_init`, the one entry greycat looks up in every shared object it loads; the library's own code writes `gc_lib_<name>__link_native(prog, lib)`, which sets its hooks.
+
+```cmake
+add_library(${PROJECT_NAME} MODULE ${SOURCES})
+set_target_properties(${PROJECT_NAME} PROPERTIES PREFIX "" OUTPUT_NAME ${PROJECT_NAME}
+    SUFFIX ${CMAKE_SHARED_LIBRARY_SUFFIX} POSITION_INDEPENDENT_CODE ON)
+install(TARGETS ${PROJECT_NAME} DESTINATION "${CMAKE_SOURCE_DIR}/lib/${PROJECT_NAME}")
+```
+
+- `SUFFIX` is `CMAKE_SHARED_LIBRARY_SUFFIX`: a `MODULE` target alone takes `.so` on macOS.
+- Other shared objects the natives need may sit beside it in `lib/<name>/`, found through `-Wl,-rpath,@loader_path` (`$ORIGIN` on Linux): greycat opens only `<name>.dylib` and `native/<name>.dylib` by name.
+- A file of C natives without `gc_library_init` (from a greycat before 9.0, or built before `greycat codegen c` was run again), of another format or built for another major stops the program with `library <name>: lib/<name>/<name>.dylib <reason>: install a version of the library built for this greycat (greycat install --bump)`.
+- The compiled functions of the library are another file, `lib/<name>/native/<name>.dylib` (`.so` on Linux, `.dll` on Windows), which `greycat build --native --lib=<name>` writes beside the headers and links against greycat only ([cli.md](cli.md#native-code)). The Windows packs carry `lib/<name>/native/<name>.dll`, which CI builds on Linux with `--native_target` ([cli.md](cli.md#native-code)). `lib/<name>/native/` is build output: gitignore it, and add it to the package when the library ships compiled.

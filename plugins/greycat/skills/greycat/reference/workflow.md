@@ -280,9 +280,9 @@ Each codegen run reads the current `project.gcl` and emits typed clients for eve
 A production GreyCat deployment is **one binary, one `gcdata/`, one `webroot/`, one `files/`.** No external services. Suggested checklist:
 
 - [ ] `greycat fmt --mode=check` and `greycat lint` both exit `0` on the deploy commit. See [lang.md](lang.md).
-- [ ] `greycat build` produces a `project.gcp` artifact (or ship the source tree with `lib/` populated).
-- [ ] For a GCL-heavy workload on macOS (arm64) or Linux (arm64, x64), `greycat build --native` also writes `project.gcn`, its functions compiled to native code. Build it on the servers' OS and architecture with the greycat they run, ship it with `project.gcp`, and run from `project.gcp`. See [cli.md § Native code](cli.md#native-code).
-- [ ] Ship `project.gcl`, `src/`, `lib/`, `webroot/`, and the whole `bin/` (see [project.md](project.md#practical-layout); or have the deploy host run `greycat install` once).
+- [ ] Build and ship the program with the whole `bin/`, `lib/` and `webroot/` (see [project.md](project.md#practical-layout)).
+  - Interpreted: `greycat build` writes a `project.gcp`. Ship it or the sources (`project.gcl`, `src/`): a directory holding a `project.gcl` runs from it. With the sources, the deploy host may instead run `greycat install` once for `bin/` and `lib/`.
+  - Native, for a GCL-heavy workload on macOS (arm64) or Linux (arm64, x64): `greycat build --native`, on the servers' OS and architecture with the greycat they run, compiles the functions into `lib/project/native/` and writes a `project.gcp` holding none of the project's bytecode. Ship that `project.gcp` without `project.gcl` or `src/`: it does not start without `lib/project/native/project.<ext>`. See [cli.md § Native code](cli.md#native-code).
 - [ ] If `webroot/` is bundler output and therefore gitignored, build it on the deploy host or ship it as a
       separate artifact - it is not in the source tree. See [webapp.md](webapp.md).
 - [ ] Provision a writable `gcdata/` (this is the durable state).

@@ -86,9 +86,9 @@ The GCL `File` API checks nothing: any function reads and writes any path. An `@
 
 - The `Content-Type` comes from the whole last extension, in any case: `csv` is `text/csv`, `ndjson` and `jsonl` are `application/x-ndjson`, `json` is `application/json`, `txt` is `text/plain`, plus the usual web, image, font, `pdf`, `zip` and video types. An unknown extension, `.gcb` included, is `application/octet-stream`.
 - A `.gz` or `.gzip` file whose inner extension has a type is served with that type and `Content-Encoding: gzip`, so the client decodes `data.csv.gz` as CSV. Any other one (`backup.tar.gz`) is `application/gzip`, stored as it is.
-- `ETag` is the modification time. `If-None-Match` with it answers `304`. There is no `Last-Modified`.
+- `ETag` is the modification time. `If-None-Match` with it answers `304`, also when a proxy made it weak (`W/"..."`), when it is one of a list, and for `*`. There is no `Last-Modified`.
+- Every file under `/files` is sent with `Content-Security-Policy: sandbox`, so an uploaded page opened in a browser cannot act with the session of its reader. It shows, but runs no script, submits no form and reaches neither the session nor the API. An HTML page that needs its script belongs in [`webroot/`](#webroot-and-static-assets), which is public. `fetch`, images, PDF files and downloads are not concerned.
 - `Range: bytes=a-b`, `bytes=a-` or `bytes=-n` answers `206` with `Content-Range: bytes a-b/total`. A single range only: several ranges, or a malformed one, get the whole file. A start past the end answers `416` with `Content-Range: bytes */total`. `If-Range` only matches the `ETag`.
-- `?json` at the end of a `.gcb` URL decodes it and answers JSON, one value per line: `GET /files/<user>/export.gcb?json`.
 - A `GET` or `HEAD` of a stream's file writes the stream's buffer first, which is how a client tails a stream (see [streams.md, Reading a stream over HTTP](streams.md#reading-a-stream-over-http)).
 
 ## Reacting to uploads and downloads

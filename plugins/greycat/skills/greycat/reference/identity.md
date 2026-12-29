@@ -27,8 +27,7 @@ Built-in permissions live in `lib/std/runtime.gcl`:
 | -------------- | ---------------------------------------------------------------------- |
 | `public`       | Anonymous access. Default for an anonymous caller.                     |
 | `api`          | Call `@expose`d functions. (`webroot` is public.)                      |
-| `admin`        | Call the administrative functions (`@permission("admin")`).            |
-| `debug`        | Low-level graph manipulation. With `admin`, call any function over HTTP, exposed or not ([http.md](http.md#calling-a-method-on-an-instance)). |
+| `admin`        | Call the administrative functions (`@permission("admin")`), and over HTTP any function, exposed or not, whatever its `@permission` ([http.md](http.md#calling-a-method-on-an-instance)): the graph inspection functions (`sample`, `info` and `search` of the node types, `Runtime::root`), `Runtime::program`, the debugger (`Debug::*` and calls with the `x-gc-debug` header). |
 | `world`        | Create worlds, and remove the ones one created.                        |
 | `files:read`   | List and download the files of every identity.                         |
 | `files:write`  | Upload and delete the files of every identity.                         |
@@ -43,7 +42,7 @@ Built-in roles:
 | -------- | ---------------------------------------------------------------------------------------------- |
 | `public` | `public`                                                                                       |
 | `user`   | `public`, `api`                                                                                |
-| `admin`  | `public`, `admin`, `api`, `debug`, `world`, `files:read`, `files:write`, `tasks:read`, `tasks:cancel` |
+| `admin`  | `public`, `admin`, `api`, `world`, `files:read`, `files:write`, `tasks:read`, `tasks:cancel` |
 
 `@permission("name")` on a function gates it on that permission. With no `@permission`, an `@expose`d function defaults to requiring `api` — that is the recommended default. Reserve `@permission("public")` for endpoints that genuinely must serve anonymous callers (the `login` endpoint itself, an unauthenticated health probe); never add it to a write-capable endpoint just to avoid wiring up login.
 
@@ -62,7 +61,7 @@ fn ping(): String { return "pong"; }              // anonymous — use only when
 
 A handful of stdlib endpoints are `@permission("public")` because they filter their *own* output by the caller's permission mask rather than gating the call: MCP `tools/list` and `runtime::OpenApi::v3` both drop every function the caller could not invoke, so reaching them anonymously discloses only the `public` endpoints. That pattern — public entry point, per-item filtering inside — is the only reason to make a listing endpoint public; a function that returns data rather than a filtered catalogue still needs a real permission.
 
-Identity management at runtime: `Identity::login`, `Identity::logout`, `Identity::sign_in`, `Identity::one_shot_token`, `Identity::peek_token`, `Identity::redeem_token`, `Identity::token`, `Identity::tokens`, `Identity::revoke_token`, `Identity::revoke_tokens`, `Identity::set_password`, `Identity::create`, `Identity::create_with_password`, `Identity::all`, `Identity::set_role`, `Identity::set_grants`, `Identity::grant`, `Identity::revoke`, `Identity::grant_permission`, `Identity::revoke_permission`, `Identity::remove`, `Identity::set_world`, `Identity::set_worlds`. CLI equivalents under `greycat user`.
+Identity management at runtime: `Identity::login`, `Identity::logout`, `Identity::sign_in`, `Identity::one_shot_token`, `Identity::peek_token`, `Identity::redeem_token`, `Identity::token`, `Identity::tokens`, `Identity::revoke_token`, `Identity::revoke_tokens`, `Identity::set_password`, `Identity::create`, `Identity::create_with_password`, `Identity::all`, `Identity::set_role`, `Identity::set_grants`, `Identity::grant`, `Identity::revoke`, `Identity::grant_permission`, `Identity::revoke_permission`, `Identity::remove`, `Identity::set_world`, `Identity::set_worlds`, `Identity::repair_names` (after a restore, see [storage.md](storage.md#identities-and-the-server-key)). CLI equivalents under `greycat user`.
 
 `@permission` is checked when a function is called over HTTP or as an MCP tool. A call from GCL code is not checked. `Identity::get_by_id`, `get_by_name`, `all`, `create`, `create_with_password`, `set_role`, `remove`, `grant`, `revoke`, `grant_permission`, `revoke_permission`, `set_world`, `set_worlds` and `Role::all` are `admin` over HTTP, but any caller runs them from GCL. An `@expose`d function that forwards untrusted input to them must check its caller itself (`Identity::has_permission("admin")`, for example). `Identity::token`, `tokens`, `revoke_token`, `revoke_tokens`, `set_password`, `set_grants`, `grants`, `granted_to` and `grant_of` do compare the caller to the identities they name, from GCL as well.
 
@@ -140,7 +139,7 @@ A grant gives permissions the program declares on what its owner owns: `files:re
 - An **identity** gets the permissions itself. A grant to the identity `public` reaches anonymous callers only, not signed-in users.
 - The **holders of a permission** are every caller whose role holds it. The permission is one the program declares with `@permission`, stored by name and resolved on every check, so the grant follows the program across a redeploy. A grant to the holders of `api` reaches every signed-in user whose role holds `api`, the `user` and `admin` roles of the std library included, and no anonymous caller. A grant to the holders of `public` reaches every caller, anonymous ones included, since anonymous callers and every role of the std library hold `public`.
 
-The permissions of a grant are bits shared with the program. When a new program declares its permissions in another order, the first start moves the bits of every grant, and drops the grants of a permission it no longer declares.
+The permissions of a grant are bits shared with the program. When a new program declares its permissions in another order, the first start moves the bits of every grant, and drops the grants of a permission it no longer declares. An identity whose role the new program no longer declares keeps the permissions that role gave and the program still declares (after an upgrade from 8.x, at most `public`, `admin` and `api`), until `Identity::set_role` gives it another.
 
 Grants are not transitive: when alice grants `files/alice/` to the identity `team-grid`, the members of `team-grid` do not get into it.
 

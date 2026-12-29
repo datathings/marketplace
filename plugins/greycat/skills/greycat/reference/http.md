@@ -150,7 +150,13 @@ A JSON object reads as the type declared where it lands, and a `"_type"` field i
 Where that type is abstract or `any` (a parameter, a field, an element of a collection), `"_type"`
 names the type the object reads as: `{"_type":"api::Circle","radius":2}` is an `api::Circle`. A
 `"_type"` that names no type of the program leaves a `Map`, as an object without one does, and an
-object that does not read as the type it names answers `400`.
+object that does not read as the type it names answers `400`. So does a body nested more than 1024
+objects, arrays or maps deep, 512 where `any` is expected.
+
+A body needs a `Content-Length`: chunked bodies are not supported, and any request with a `Transfer-Encoding`
+header answers `400`. An upload streamed from a source of unknown size (`curl -T -`, a `fetch` whose body is a
+`ReadableStream`) is chunked, so send a file or a buffer instead, and have a reverse proxy buffer request bodies
+(nginx: `proxy_request_buffering on`, its default).
 
 A function taking a `runtime::HttpRequest` binds neither: it reads both from the request, see
 [Reading the request](#reading-the-request-writing-the-response).
@@ -158,6 +164,13 @@ A function taking a `runtime::HttpRequest` binds neither: it reads both from the
 Refusing the both-at-once case is deliberate. The two sources can disagree, and any
 precedence rule silently discards half of what the caller sent; that failure is invisible
 from the outside, where an error is not.
+
+### Size of a call
+
+The body of a call takes `--max_call_size` at most (128 MiB by default, `0` for no limit). A larger one answers **413**
+from its headers, before any of it is read or kept, and the connection closes. A JSON-RPC body is held in memory whole,
+so it also takes 1 MiB at most, or `--max_args_memory` when that is larger. `PUT /files/...` has no limit: send large
+data as a file and pass its path to the call.
 
 ### `time` and `duration` in a call
 
@@ -193,22 +206,24 @@ The web SDK installs such a method on the prototype of its type, so `counter.add
 argument (`greycat call api::Counter::add '{"_type":"api::Counter","n":3}' 2`), and the
 OpenAPI and MCP schemas list it as a required `this` property.
 
-A caller whose role holds both the `admin` and the `debug` permissions may call **any**
-function this way, exposed or not, `native` included, whatever its own `@permission`:
+A caller whose role holds the `admin` permission may call **any** function this way, exposed
+or not, `native` included, whatever its own `@permission`:
 `POST /core::nodeTime::size` with `["40960nodeTime"]` answers the size of that node. Every
 other caller is answered **404** for a function that is not exposed.
 
 `runtime::Runtime::abi` lists the exposed functions, whoever calls. Such a caller may also
 download the program the server runs from `runtime::Runtime::program`: `gcdata/program` as it
 is (the `.gcp` format), every type and function with its signature and code, under an ETag of
-its modification time. Any other caller is answered **403**. `greycat call` and
+its modification time. Any other caller is answered **401** when anonymous, **403** otherwise. `greycat call` and
 [`greycat repl`](cli.md#greycat-repl) read it to find a function that is not exposed.
 
 ## Response shapes
 
 JSON-RPC follows the standard `{jsonrpc, id, result | error}` envelope. Path-RPC returns the raw JSON-encoded result, or the GCB-encoded result when the caller asked for it via `Accept: application/octet-stream`. A function returning a `runtime::HttpResponse` writes the response itself, see [Writing the response](#writing-the-response).
 
-Errors: 400 (bad request or params, or the function threw or failed at runtime, such as a division by zero or an index out of bounds, with the `core::Error` as JSON, or as GCB for a caller that asked for it), 401 (no valid credentials, the caller may log in and retry), 403 (authenticated, but the permission is missing, with an empty body, or the call lands in a world the caller may not use, with a `core::Error` saying so, see [storage.md](storage.md#worlds-branches-of-the-store)), 404 (no such function or file), 422 (ABI mismatch, the caller sends a payload incompatible with the server's current ABI), 500 (the server failed on its side, such as writing the call's arguments to disk, with an empty body, or the function returned an invalid `runtime::HttpResponse`, see [Errors and commits](#errors-and-commits)).
+GCB arguments are checked against the declared types while they are decoded, elements, keys, values and fields included. A value nested more than 512 levels, or a body announcing over 16 million elements more than it has bytes, is a 400 as well.
+
+Errors: 400 (bad request or params, or the function threw or failed at runtime, such as a division by zero or an index out of bounds, with the `core::Error` as JSON, or as GCB for a caller that asked for it), 401 (no valid credentials, the caller may log in and retry), 403 (authenticated, but the permission is missing, with an empty body, or the call lands in a world the caller may not use, with a `core::Error` saying so, see [storage.md](storage.md#worlds-branches-of-the-store)), 404 (no such function or file), 413 (the body is larger than [a call may send](#size-of-a-call)), 422 (ABI mismatch, the caller sends a payload incompatible with the server's current ABI), 500 (the server failed on its side, such as writing the call's arguments to disk, with an empty body, or the function returned an invalid `runtime::HttpResponse`, see [Errors and commits](#errors-and-commits)).
 
 ## Reading the request, writing the response
 

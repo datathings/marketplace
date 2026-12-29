@@ -115,6 +115,18 @@ The backup does not hold the server key, `gcdata/security/private_key`, which si
 - A key file that does not hold 64 hexadecimal characters (trailing whitespace aside) stops the restore, and every other command, with `gcdata/security/private_key is not a key`, and stays as it is. The server writes a new key only where the file is missing or empty.
 - `--drop_credentials` (`GREYCAT_DROP_CREDENTIALS`) restores the archive without its passwords and tokens, for when the key is lost: the identities, roles, grants and data come back, every session ends, and users get a new password from an admin (`Identity::set_password`) or sign in another way.
 
+The identities of the archive replace those of the store restored over: an identity of the store the archive does not hold is gone after the restore, with its password, role and grants. An earlier version merged the two, which left the name of an identity of the store naming the identity of the archive that took its id: `Identity::repair_names()` drops such names and returns them. Call it from `main`, where it costs one read of the names and returns an empty array once they are sound:
+
+```gcl
+fn main() {
+    for (_, name in Identity::repair_names()) {
+        warn("identity name '${name}' named another identity since a restore, and was dropped");
+    }
+}
+```
+
+It cannot tell the identities and grants such a restore kept from the store from those of the archive, and keeps them: check `Identity::all()` and the `grants` of each identity against what you expect.
+
 ### Restoring a damaged archive
 
 A plain `greycat restore` copies the blocks without decoding them, so a damaged block only shows when the server reads it. Two options decode them:

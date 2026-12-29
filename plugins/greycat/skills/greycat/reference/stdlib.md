@@ -373,6 +373,8 @@ fn all_lines_start_with(path: String, prefix: String): bool {
 }
 ```
 
+`GcbReader<T>` and `GcxReader<T>` may read a file you did not write, such as an upload: `read()` throws on damaged bytes, on a value that does not fit `T` or the types it declares, and on one nested deeper than 512 objects or containers. `GcxWriter` refuses to write such a deep value, `GcbWriter` writes it and `GcbReader` then refuses it.
+
 `GcxWriter<T>` / `GcxReader<T>` write and read `.gcx`, a binary format that does not depend on the ABI: objects carry their field names and the type, field and enum entry names sit once in a dictionary at the end of the file. Choose it over GCB for a file that must survive changes to the program's types or be read by another tool; GCB is smaller and faster but only reads back into the same types. `GcxWriter` is not a `Writer`: it has `write(v)` and `close()`, no `flush()`, and the file is readable only once `close()`d. Read back into changed types, a removed field is skipped and a missing nullable field reads as null. Byte layout: `lib/std/gcx.md`.
 
 `Stream<T>`, an append-only file of records that concurrent tasks write and a callback drains in batches, is covered in [streams.md](streams.md).
@@ -663,7 +665,8 @@ println(value);                    // any?
 clone(value);                      // deep clone
 parseNumber("3.14");               // any (int or float)
 parseHex("ff");                    // int
-valueOf(Color::red);               // 0xff0000 (value attached to enum entry)
+valueOf(Color::red);               // 0xff0000 (value attached to enum entry): an int when every value of Color is one,
+                                   // int? when an entry has no value, any? when the values are of several types
 
 type::of(value);                   // type
 type::all();                       // every type in the program

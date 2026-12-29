@@ -19,7 +19,7 @@ They are served by the `lang` library, which `greycat` loads from `<cwd>/lib/lan
 `$GREYCAT_HOME/lib/lang/` (`~/.greycat/lib/lang/` when `GREYCAT_HOME` is unset). A global GreyCat install ships it; a project pins its own with
 `@library("lang", "<version>");` in `project.gcl` followed by `greycat install`. When neither location has
 it, these commands exit `127` with `greycat: language tools not found`. A `lang` that is not the one of this
-`greycat` (GreyCat 8's, or one writing a program format it does not read) is refused with exit `126`, see
+`greycat` (GreyCat 8's, or one writing a program format it does not read), or that does not load, is refused with exit `126`, see
 [cli.md](cli.md#greycat-lint--greycat-fmt--greycat-lsp--greycat-doc).
 
 ## When to reach for it
@@ -94,7 +94,9 @@ Run `greycat lint --list-rules` for the live set. Rules to know:
 - **`redundant-nullable-access`** / **`redundant-non-null-assertion`** / **`redundant-coalesce`** - `?.`, `!!`,
   or `??` on a value already known to be non-null. Cleanup hints.
 - **`unreachable`** - a statement no control-flow path reaches: code after `return` / `throw` / `break`, or
-  the final `else` of an `if` chain that already tests every field of an enum.
+  the final `else` of an `if` chain that already tests every field of an enum. In a function whose return type is
+  not nullable, the `throw`, `return` or `else` that ends such a chain is not reported: `greycat build` needs it,
+  and without it `missing-return` is an error (see [types.md](types.md)).
 - **`impossible-condition`** - a condition tests an enum field already ruled out at that point: a repeated
   arm in an `if` chain, or one that contradicts an enclosing narrow. The arm is dead, so `unreachable`
   fires on it too - `--fix=unreachable` deletes it.
