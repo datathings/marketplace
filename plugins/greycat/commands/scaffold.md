@@ -6,17 +6,17 @@ allowed-tools: AskUserQuestion, Read, Write, Bash, Grep, Glob, Task
 
 # GreyCat Scaffold Generator
 
-**Purpose**: Generate model + service + API + tests for an entity — plus a matching Lit UI component when `frontend/` exists.
+**Purpose**: Generate model + service + API + tests for an entity — plus a matching UI component when `app/` exists.
 
 Generated files:
 - `src/<feature>/<feature>.gcl` — type + indices + service
 - `src/<feature>/<feature>_api.gcl` — `@expose` + `@volatile` views
 - `test/<feature>_test.gcl` — tests
-- `frontend/components/<feature>-table.ts` — Lit component (only if `frontend/` exists)
+- `app/components/<feature>-table.tsx` — UI component (only if `app/` exists)
 
 Templates: **CRUD** | **Time-series collector** | **Graph traversal** | **Custom**
 
-**Frontend stack** (for the UI component): VitePlus (`vp`) + Lit (shadow DOM) + TypeScript + Web Awesome (`@awesome.me/webawesome`, or an equivalent web-component UI kit) + `@greycat/web/sdk` + lucide-static (self-hosted inline SVG), pnpm. Pin exact latest versions; keep content accessible for LLM-friendly SEO. Lighthouse tuning is optional.
+**Frontend stack** (for the UI component): Vite+ (`vp`), TypeScript 7, Web Awesome and the GreyCat SDK, nothing else. Read `lib/std/skills/reference/webapp.md` before writing it.
 
 **One entity = sequential** (model → api → test → frontend; each step depends on the prior file) — this is the default flow. To scaffold **several entities at once**, fan out one subagent (Task) per entity — they are independent.
 
@@ -247,53 +247,42 @@ fn delete_{entity}({entity}Id: int) {
 }
 ```
 
-### D. Frontend component (`frontend/components/{snake}-table.ts`) — only if `frontend/` exists
+### D. Frontend component (`app/components/{snake}-table.tsx`) — only if `app/` exists
 
-Small **Lit** element listing the entity via the generated client, Web Awesome chrome + a lucide-static icon. Then regenerate the typed client (`greycat codegen ts`) so `gc.{snake}_api.{Entity}View` exists — codegen namespaces types by **module** (the `{snake}_api` file basename), not the entity name, same as the call on line ~269.
+A function returning an element that lists the entity. Run `greycat codegen ts` first, so `gc.{snake}_api.{Entity}View` exists: codegen names types by **module** (the `{snake}_api` file basename), not by entity.
 
-```ts
-import { LitElement, html, css } from 'lit';
-import { customElement, state } from 'lit/decorators.js';
-import '@greycat/web/sdk';                        // runtime: `gc` global, init, typed bindings — headless
-import '@awesome.me/webawesome/dist/components/card/card.js';
-import '@awesome.me/webawesome/dist/components/spinner/spinner.js';
-import { icon } from '~/icons';                  // lucide-static (self-hosted inline SVG, no CDN)
+```tsx
+import "@awesome.me/webawesome/dist/components/card/card.js";
 
-@customElement('{snake}-table')
-export class {Entity}Table extends LitElement {
-  // Shadow DOM (the Lit default) — reads the global --wa-* tokens, which inherit across the shadow boundary.
-  static styles = css`
-    table { width: 100%; border-collapse: collapse; }
-  `;
-
-  @state() private rows: gc.{snake}_api.{Entity}View[] = [];   // module = file basename, matches the call below
-  @state() private loading = true;
-
-  async connectedCallback() {
-    super.connectedCallback();
-    // typed call through the SDK (module = file basename `{snake}_api`)
-    this.rows = await gc.{snake}_api.get_{entities}();
-    this.loading = false;
-  }
-
-  render() {
-    if (this.loading) return html`<wa-spinner></wa-spinner>`;
-    return html`
-      <wa-card>
-        <h2 slot="header">${icon('table-2', 18)} {Entity} list</h2>
-        <table>
-          <thead><tr><th scope="col">ID</th>{th_cells}</tr></thead>
-          <tbody>
-            ${this.rows.map(r => html`<tr><td>${r.id}</td>{td_cells}</tr>`)}
-          </tbody>
-        </table>
-      </wa-card>`;
-  }
+/** The {entities} of the store, in a card. Call it once the session is open. */
+export async function {camel}Table() {
+  const rows = await gc.{snake}_api.get_{entities}();
+  return (
+    <wa-card>
+      <h2 slot="header">{Entity} list</h2>
+      <table>
+        <thead>
+          <tr>
+            <th scope="col">ID</th>
+            {th_cells}
+          </tr>
+        </thead>
+        <tbody>
+          {rows.map((r) => (
+            <tr>
+              <td>{r.id}</td>
+              {td_cells}
+            </tr>
+          ))}
+        </tbody>
+      </table>
+    </wa-card>
+  );
 }
-declare global { interface HTMLElementTagNameMap { '{snake}-table': {Entity}Table } }
 ```
 
-Reminders: import Web Awesome components **per-component** (tree-shaking); name endpoint/field strings directly from `project.d.ts` (`gc.{snake}_api.{Entity}View`'s own field names) — don't hard-code separately; keep content semantic + accessible (`scope`, `alt`/`aria`) for SEO; optionally run Lighthouse after wiring the page (`pnpm lighthouse` if that script exists, else the `lighthouse` CLI).
+`{Entity}`, `{snake}`, `{camel}`, `{entities}`, `{th_cells}` and `{td_cells}` are placeholders to fill in; `{rows.map(...)}` and `{r.id}` are JSX. A page shows it with `void start({camel}Table);`, `start` coming from `~/session`. Take field names from `project.d.ts`.
+
 
 ---
 
@@ -301,7 +290,7 @@ Reminders: import Web Awesome components **per-component** (tree-shaking); name 
 ```bash
 greycat lint --fix     # backend
 # frontend (if generated):
-greycat codegen ts && pnpm lint   # regenerate client, then typecheck
+greycat codegen ts && vp check --fix   # regenerate the client, then format, lint and type-check
 ```
 
 ---
@@ -314,7 +303,7 @@ SCAFFOLD COMPLETE — entity: {Entity}
 ✓ src/{snake}/{snake}.gcl          — type + N indices + service ({methods})
 ✓ src/{snake}/{snake}_api.gcl      — N volatile types + N endpoints
 ✓ test/{snake}_test.gcl            — N test cases
-✓ frontend/components/{snake}-table.ts  — Lit + Web Awesome + lucide-static (if frontend/)
+✓ app/components/{snake}-table.tsx  — UI component (if app/)
 
 Lint: ✓ passes
 
@@ -322,7 +311,7 @@ Next:
   1. Customize generated code
   2. greycat test test_{entity}_create   # a @test function name, NOT a file path (omit to run all)
   3. greycat serve → test endpoints
-  4. (frontend) greycat codegen ts → mount <{snake}-table> → Lighthouse (optional): pnpm lighthouse or lighthouse CLI
+  4. (frontend) show {camel}Table in a page, then vp build
 ```
 
 ---

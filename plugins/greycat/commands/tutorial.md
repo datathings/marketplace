@@ -20,7 +20,7 @@ allowed-tools: AskUserQuestion, Read, Write, Bash, Grep, Glob
 | 8 | Parallelization | 25m | Jobs, await |
 | 9 | Time & Geo | 30m | nodeTime, nodeGeo |
 | 10 | Advanced | 30m | Inheritance, polymorphism |
-| 11 | Frontend | 35m | Lit + Web Awesome + lucide-static, Lighthouse, LLM-friendly SEO |
+| 11 | Frontend | 35m | Vite+, TypeScript 7, Web Awesome, the GreyCat SDK |
 
 ---
 
@@ -258,52 +258,44 @@ Reminder: concrete methods on `abstract type` CANNOT be overridden. Declare `abs
 
 ---
 
-## Module 11: Frontend (Lit + Web Awesome + lucide-static) (35m)
+## Module 11: Frontend (35m)
 
-**Concept**: preferred GreyCat frontend = web components — **VitePlus** (`vp`) + **Lit** (shadow DOM) + **TypeScript** + **Web Awesome** (UI kit, or an equivalent) + typed, headless **`@greycat/web/sdk`** client + **lucide-static** icons (self-hosted inline SVG, no CDN), **pnpm**. Pin exact latest versions; use these native packages.
+**Concept**: a GreyCat frontend is four packages and nothing else — **Vite+** (`vp`), **TypeScript 7**, **Web Awesome** (`wa-*` elements) and the **GreyCat SDK** (typed backend calls, and JSX that makes DOM elements). There is no component framework: a page is an HTML file and a script that fills its `<main>`.
 
-**Setup** (configs in root, source in `frontend/`, builds to `webroot/`):
+**Setup**: `greycat install sdk_web`, then create the config files, `app/session.tsx` and a first page as `lib/std/skills/reference/webapp.md` shows, and:
 ```bash
-pnpm install
+vp install
 greycat codegen ts   # → project.d.ts (typed client)
-greycat dev          # VitePlus build watcher + serve API/assets on :8080
+greycat dev          # build watcher + serve API/assets on :8080
 ```
 
-**A Lit component** consuming an `@expose` endpoint (from Module 6):
-```ts
-import { LitElement, html, css } from 'lit';
-import { customElement, state } from 'lit/decorators.js';
-import '@awesome.me/webawesome/dist/components/card/card.js';   // per-component (tree-shaking)
-import '@greycat/web/sdk';                     // `gc` global + typed bindings — headless
-import { icon } from '~/icons';               // lucide-static, self-hosted (no CDN)
+**A page** showing an `@expose` endpoint (from Module 6):
+```tsx
+// app/pages/products/index.tsx
+import "@awesome.me/webawesome/dist/components/card/card.js"; // one import per component
+import { start } from "~/session"; // opens the session first: gc.<module>.* works only after it
 
-@customElement('app-products')
-export class AppProducts extends LitElement {
-  static styles = css``;                       // shadow DOM (Lit default) — reads global --wa-* tokens
-  @state() private rows: gc.project.ProductView[] = [];
-
-  async connectedCallback() {
-    super.connectedCallback();
-    // `gc.<module>.*` only works after `gc.sdk.init()` has resolved (the route root gates on init)
-    this.rows = await gc.products_api.get_products();   // module = api file basename
-  }
-  render() {
-    return html`<wa-card><h2 slot="header">${icon('boxes', 18)} Products</h2>
-      <ul>${this.rows.map(r => html`<li>${r.name}</li>`)}</ul></wa-card>`;
-  }
-}
+void start(async () => {
+  const products = await gc.products_api.get_products(); // module = api file basename
+  return (
+    <wa-card>
+      <h2 slot="header">Products</h2>
+      <ul>
+        {products.map((p) => (
+          <li>{p.name}</li>
+        ))}
+      </ul>
+    </wa-card>
+  );
+});
 ```
+Add its `index.html` to `build.rollupOptions.input`.
 
-**Optimize with Lighthouse** (optional tooling; target ≥ 90 in performance / accessibility / best-practices / SEO):
-```bash
-greycat serve            # serve the built app first
-pnpm lighthouse          # if a lighthouse script is defined (also :desktop / :ci); else the `lighthouse` CLI
-```
-Levers: per-component Web Awesome imports, self-hosted lucide-static icons (no CDN), code-split routes, defer non-critical JS, reserve element sizes (avoid layout shift).
+**The one thing to remember**: JSX runs once and gives a real element. `const title = (<h1>Hi</h1>) as HTMLElement; title.textContent = "Bye";` updates the page; changing a variable does not.
 
-**LLM-friendly SEO** (always): in `index.html` set `<html lang>`, a unique `<title>`, `<meta name="description">`, canonical link, Open Graph + Twitter Card, and JSON-LD (`schema.org`). Use semantic landmarks + `alt`/ARIA (pre-render/SSR if content is in Shadow DOM). Ship `robots.txt`, `sitemap.xml`, a web manifest, and **`llms.txt`** (a Markdown index of pages + endpoints) to `webroot/`.
+**Check**: `vp check && vp build`.
 
-**Exercise**: build an `<app-products>` page for the Module 4 blog/catalog, wire it to your `@expose` endpoint, then run Lighthouse (the `pnpm lighthouse` script if present, else the `lighthouse` CLI) and get every category ≥ 90.
+**Exercise**: build the `/products/` page for the Module 4 blog/catalog, wire it to your `@expose` endpoint, and add a `<wa-input>` that filters the list as the user types.
 
 ---
 
@@ -320,7 +312,7 @@ Update progress file after each completion.
 
 ## Completion
 
-After Module 11: show certificate listing all completed modules, time invested, tutorial directory, next steps (build a real project with a Lit + Web Awesome + lucide-static frontend; use `/greycat:scaffold` / `/greycat:migrate` / `/greycat:frontend`; audit with Lighthouse — `pnpm lighthouse` script if present, else the `lighthouse` CLI; read references; https://greycat.io/community).
+After Module 11: show certificate listing all completed modules, time invested, tutorial directory, next steps (build a real project with a frontend; use `/greycat:scaffold` / `/greycat:migrate` / `/greycat:frontend`; read references; https://greycat.io/community).
 
 ---
 
@@ -338,7 +330,7 @@ tutorial/
 ├── module8_parallelization.gcl
 ├── module9_timeseries_geo.gcl
 ├── module10_advanced.gcl
-└── module11_frontend/             # Lit + Web Awesome + lucide-static (app-products.ts, index.html, llms.txt)
+└── module11_frontend/             # project.gcl, the config files and app/
 ```
 
 Each module = theory + hands-on runnable code; tests validate understanding; progressive (each builds on prior); self-paced.

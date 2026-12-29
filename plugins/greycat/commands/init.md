@@ -15,7 +15,7 @@ allowed-tools: Write, Read, Bash
 
 1. **Check CLAUDE.md exists** — if yes, ask to backup or cancel.
 2. **Detect features**:
-   - Frontend: `frontend/` exists, or `package.json` has `vite-plus` / `@greycat/web` / `lit` / `@awesome.me/webawesome`.
+   - Frontend: `app/` exists, or `package.json` has `vite-plus` / `@greycat/web` / `@awesome.me/webawesome`. A project with a `frontend/` directory or `lit` in `package.json` is on the old stack: say so and point to "Moving off the old stack" in `/greycat:upgrade`.
    - GreyCat version: parse `@library("std", ...)` from `project.gcl`.
 3. **Check `.gitignore`** — create or append GreyCat entries if missing.
 4. **Write CLAUDE.md** from the template below: replace `[One-line project description]` / `[version]`; drop the frontend sections (commands, stack, structure, coding style, testing, env) if there is no frontend; keep all backend sections.
@@ -60,7 +60,7 @@ Don't write GCL by analogy to another language — check the **Common Pitfalls**
 ### 4. USE GREYCAT SKILL & REVIEW COMMANDS
 **Mandatory** for GCL backend work: use the `/greycat` skill. Before releases / after refactors, run the two review hubs:
 - **`/greycat:backend`** — dead code, anti-patterns, type safety, performance & concurrency, `@expose` API security, test coverage.
-- **`/greycat:frontend`** — the VitePlus + Lit + Web Awesome (or equivalent) + `@greycat/web` stack, performance, Lighthouse/SEO, type safety, testing (only if a `frontend/` exists).
+- **`/greycat:frontend`** — the web stack, performance, Lighthouse/SEO, type safety, testing (only if `app/` exists).
 
 ---
 
@@ -75,33 +75,30 @@ greycat run [function]         # Run function (default: main)
 greycat codegen ts             # Generate project.d.ts
 greycat install                # Install libraries
 
-# Frontend (if exists) — VitePlus + Lit + Web Awesome (or equivalent) + lucide-static
-vp install                     # install frontend deps (rolldown-based)
-vp build                       # build frontend/ -> webroot/ (add --watch for dev)
+# Frontend (if exists)
+vp install                     # install frontend deps (after greycat install, which fills lib/sdk_web)
+vp check                       # format, lint, types (--fix corrects the first two)
+vp build                       # build app/ -> webroot/
 greycat dev                    # build watcher + serve API and assets on one origin (:8080)
 greycat codegen ts             # regenerate project.d.ts after backend type/@expose changes
 ```
 
-> `vp` and pnpm are different layers, not alternatives: **pnpm** is the package manager (fetches deps); **`vp`** (VitePlus, rolldown/oxc) is the build toolchain that bundles `frontend/` → `webroot/`, and `vp install` delegates to pnpm. Install `vp` once: `curl -fsSL https://vite.plus | bash`. Lighthouse: run the CLI against the served app (`greycat dev` first); add a script only if the project wants a CI gate.
+> Install `vp` once: `curl -fsSL https://vite.plus | bash`. It downloads and runs the pnpm that `package.json` pins: never call npm, npx or pnpm to install.
 
 ---
 
 ## Stack
 
 - **Backend**: GreyCat [version] (GCL)
-- **Frontend** (if exists) — the one prescribed stack:
-  - **VitePlus** (`vp` CLI + `vite-plus`) — toolchain; explicit `vite.config.ts`, no plugin. **MPA**: each route is a real page under `frontend/routes/`, URL == file path, no SPA router
-  - **Lit** in **shadow DOM** (the Lit default) — one root `LitElement` per route, a component only for views reused across routes; each owns its styles in a `static styles` block; `@customElement('app-…')`
-  - **TypeScript** (`experimentalDecorators: true`, `useDefineForClassFields: false`, `moduleResolution: "bundler"`)
-  - **Web Awesome** (`@awesome.me/webawesome`, `wa-*`) by default, or an equivalent web-component design-system library — every visual element: atomic controls (button, input, dialog, tabs, date-picker) and full-page layout (`<wa-page>`)
-  - **`@greycat/web/sdk`** — the typed SDK for every backend call. Headless: no components, no CSS. Rich widgets (tables/charts/maps) are hand-built (chart.js, a plain table) or a third-party web component, styled with the UI kit's tokens
-  - **lucide-static** icons — prebuilt SVG strings inlined via Lit `unsafeSVG`; self-hosted, `currentColor` + `aria-hidden`, no CDN fetch
-  - **Theme**: the UI kit's own base stylesheet (Web Awesome: `@awesome.me/webawesome/dist/styles/webawesome.css` — tokens + light/dark) + `frontend/theme.css` (the kit's token namespace, brand-overridden) imported **after** it
-  - **pnpm** as the package manager
-- **Libraries**: `@library("std", "[version]")`, `@library("explorer", "[version]")`
+- **Frontend** (if exists) — four packages, and nothing else (no Lit, React, Shoelace, lucide, router, state, CSS, i18n or chart library):
+  - **Vite+** (`vite-plus`) — install, format, lint, type-check, test, build
+  - **TypeScript 7**, with JSX
+  - **Web Awesome** (`@awesome.me/webawesome`, `wa-*`) — every visual element, layout utilities, icons, `--wa-*` tokens
+  - **GreyCat SDK** (`@greycat/web`, from the `sdk_web` library) — typed backend calls, and the JSX runtime that turns JSX into DOM elements
+- **Libraries**: `@library("std", "[version]")`, `@library("sdk_web", "[version]")` (if frontend), `@library("explorer", "[version]")`
 - **Testing**: backend `@test`
 
-**Frontend Setup**: Configs in root (package.json, vite.config.ts, tsconfig.json); source entirely under `frontend/` (`routes/` pages, `components/` reused views, `public/` copied as-is, `theme.css`); builds to `webroot/` (`emptyOutDir: true`). `~` aliases `frontend/` in both `vite.config.ts` and `tsconfig.json`. `@greycat/web` is **not on npm** — pin it as a registry tarball URL (`https://get.greycat.io/files/sdk/web/<branch>/<version>.tgz`) tracking the project's `std` branch; the UI kit and Lit are ordinary semver deps. Optimize with Lighthouse (perf/SEO/a11y ≥ 90); ship LLM-friendly SEO (see Frontend coding style).
+**Frontend Setup**: `greycat install sdk_web`, then create `package.json`, `pnpm-workspace.yaml`, `vite.config.ts`, `tsconfig.json` and `app/` exactly as `lib/std/skills/reference/webapp.md` shows. Read it before any frontend work.
 
 ---
 
@@ -116,14 +113,14 @@ greycat codegen ts             # regenerate project.d.ts after backend type/@exp
 │   ├── <feature>_reader.gcl   # CSV/JSON readers (optional)
 │   └── <feature>_writer.gcl   # Writers (optional)
 ├── test/<feature>_test.gcl
-├── frontend/                  # entire frontend (VitePlus + Lit + Web Awesome, if exists)
-│   ├── routes/                # MPA pages — path == URL (index.html + index.ts per route)
-│   │   └── index.html         #   SEO head (title, description, OG, JSON-LD, lang); one app-* root
-│   ├── components/            # reusable shadow-DOM Lit views (imported as ~/components/x)
-│   ├── public/                # copied as-is into webroot/ (robots.txt, icons, llms.txt)
-│   ├── icons.ts               # lucide-static SVG strings, inlined via unsafeSVG (no runtime fetch)
-│   └── theme.css              # UI kit token overrides (Web Awesome: --wa-*) + brand color/radius/font
-├── package.json / vite.config.ts / tsconfig.json   # Root level
+├── app/                       # the entire frontend, if exists
+│   ├── pages/                 # one index.html + index.tsx per page, path == URL
+│   ├── components/            # functions returning elements (imported as ~/components/x)
+│   ├── public/                # copied as-is into webroot/ (icons, llms.txt)
+│   ├── session.tsx            # opens the session, or asks for a login
+│   ├── web-awesome.d.ts       # types the wa-* tags in JSX
+│   └── theme.css              # brand: --wa-* token overrides
+├── package.json / pnpm-workspace.yaml / vite.config.ts / tsconfig.json   # Root level
 ├── project.d.ts               # generated by `greycat codegen ts` (ambient gc.* types, gitignored)
 ├── webroot/                   # Built frontend + greycat explorer (gitignored)
 │   ├── robots.txt sitemap.xml site.webmanifest      # SEO discoverability
@@ -187,29 +184,18 @@ fn document(id: String): Document {
 }
 ```
 
-### Frontend (VitePlus + Lit + Web Awesome + lucide-static) — if exists
+### Frontend — if exists
 
-Stack as listed above (Lit shadow-DOM + Web Awesome `wa-*` (or equivalent) + `@greycat/web/sdk` typed SDK on VitePlus, MPA under `frontend/routes/`, pnpm). `@greycat/web/sdk` is headless — it ships no components or CSS; the whole visible UI comes from the chosen web-component UI kit.
+`lib/std/skills/reference/webapp.md` is the reference: config, login gate, components, theming. The rules that matter most:
 
-**⚠️ Init/login gate**: `gc.sdk.init()` loads the ABI over an authenticated endpoint — call it (no args) in the route root's `connectedCallback`; on throw, render a login form and call `gc.sdk.init({ auth: { username, password } })`. Only after it resolves are `gc.<module>.*` calls usable.
-```ts
-// frontend/routes/index.ts
-import '@greycat/web/sdk';                                        // gc global, init, typed bindings — headless, import once
-import '@awesome.me/webawesome/dist/styles/webawesome.css';       // UI kit tokens + light/dark (once per page)
-import '~/theme.css';                                              // brand overrides — AFTER the kit's base stylesheet
-await gc.sdk.init();                                                // then gc.project.* calls are live
-```
-
-- **Codegen discipline**: re-run `greycat codegen ts` after every backend type/`@expose` change. Never hand-edit `project.d.ts`; a stale ABI gets HTTP 422. Derive backend strings from the SDK (`gc.project.Status.active`, `.key`) — never hard-code.
-- **Components (Lit, shadow DOM)**: one `LitElement` per file, `@customElement('app-…')` kebab prefix. Shadow DOM is the Lit default — each component owns its layout in a `static styles` block, reading the UI kit's global tokens (`var(--wa-...)` for Web Awesome), which cross the shadow boundary. Don't override `createRenderRoot()` to force light DOM without a concrete reason. `@property()` for public inputs, `@state()` for internal state, ``html`…` `` templates. Charts (chart.js or similar): create after init, **destroy in `disconnectedCallback`**.
-- **UI kit**: import components **individually** (tree-shaking). Import the kit's own base stylesheet directly (Web Awesome: `dist/styles/webawesome.css`), then `~/theme.css` after it for brand overrides; light/dark is a class on `<html>` (Web Awesome: `wa-light`/`wa-dark`).
-- **Icons**: **`lucide-static`** (inline SVG via Lit `unsafeSVG`), `stroke="currentColor"` + `aria-hidden` — self-hosted, no runtime/CDN fetch.
-- **Services**: thin layer over the generated SDK client; types from `project.d.ts`.
-- **State**: URL query params (shareable view state), localStorage (theme). **Styling**: the UI kit's design tokens in `frontend/theme.css` (dark + light); no hardcoded colors/sizes, no inline styles except dynamic values.
-- **Naming**: camelCase (vars/fns), PascalCase (TS types/classes), `app-` kebab (custom elements).
-- **Lighthouse (perf/SEO/a11y/best-practices ≥ 90 on BOTH mobile and desktop)**: `greycat dev` to serve, then run Lighthouse per form factor — default is mobile (throttled, the harder gate), add `--preset=desktop`. Tree-shake the UI kit, self-host icons (`lucide-static`), lazy-load heavy widgets, defer non-critical JS, inline critical CSS, long-cache hashed assets, reserve sizes to avoid layout shift.
-- **Responsive (always)**: `<meta name="viewport" content="width=device-width, initial-scale=1">`; fluid layout (grids / `clamp()` / media queries, no fixed-px page widths); tap targets ≥ 24–48px; no horizontal scroll at 360px.
-- **LLM-friendly SEO (always)**: in each route's `index.html` — `<html lang>`, unique `<title>`, `<meta name="description">`, canonical link, Open Graph + Twitter Card, `theme-color`, JSON-LD (`schema.org`). Semantic landmarks + heading order + `alt`/ARIA. The stack renders app content into shadow DOM (Lit's default) — fine for JS-executing crawlers, but keep page-critical text (title, headings, meta) in light-DOM `index.html` for non-JS scrapers. Ship `robots.txt`, `sitemap.xml`, a web app manifest, and **`llms.txt`** (+ optional `llms-full.txt`) via `frontend/public/` — a concise Markdown index of purpose, key routes, and public endpoints for LLM agents.
+- **Login gate**: every page goes through `start` of `app/session.tsx`. `gc.<module>.*` works only after `gc.sdk.init()` resolves.
+- **JSX makes DOM elements, once**: no re-render. To update, keep the element and set its properties, or swap it with `replaceChildren`.
+- **Components** are functions returning an element, one per `.tsx` file, with a CSS file of their own nested under one class. No class, decorator, custom element or shadow root.
+- **Props are properties**: `className`, `attr:aria-label` for an attribute, `on<event>` with the exact event name (`onchange` on form controls, never `onwa-change`).
+- **Web Awesome**: import each component on its own. Look there, then in the browser, before considering a package, and never add one without asking.
+- **Tokens**: colors, spacing, radii and sizes come from `var(--wa-*)`, re-branded in `app/theme.css`.
+- **Types**: `greycat codegen ts` after every backend type or `@expose` change. Never edit `project.d.ts` nor mirror a GreyCat type by hand; a stale client gets HTTP 422.
+- **SEO**: `<html lang>`, unique `<title>`, meta description, Open Graph and JSON-LD in each `index.html`; `llms.txt` in `app/public/`. Fluid layout, no horizontal scroll at 360px.
 
 ### Testing
 
@@ -233,7 +219,7 @@ await gc.sdk.init();                                                // then gc.p
 
 **Test isolation patterns**: `EmailService::disable()` kill switches, redirect writes via `Uuid::v4()` scratch paths, `skipHeavyImportersForTests()` flag, `cleanTearDir()` teardown.
 
-**Frontend**: no test framework is prescribed — rely on `greycat lint`/`tsc` type-checking and the Lighthouse audit. Add a runner (e.g. Vitest) only if the project needs one.
+**Frontend**: `vp check` and `vp build` are the gate. Unit tests run with `vp test`, browser tests as in `lib/std/skills/reference/webapp-tests.md`, both optional.
 
 ---
 
@@ -481,30 +467,6 @@ GREYCAT_WEBROOT=webroot
 GREYCAT_CACHE=30000
 ```
 
-**vite.config.ts** (in root) — explicit VitePlus config, **no plugin**. `greycat dev` serves API + assets on one origin, so nothing to proxy. MPA: `root: 'frontend/routes'` makes each page's path its URL; one `rollupOptions.input` entry per route:
-```ts
-import { defineConfig } from 'vite-plus';
-import { resolve } from 'node:path';
-
-export default defineConfig({
-  root: 'frontend/routes',              // frontend/routes/**/index.html -> a page at that URL
-  base: './',                           // relative asset URLs so nested pages resolve under webroot/
-  appType: 'mpa',                       // no SPA history fallback
-  publicDir: resolve('frontend/public'),
-  resolve: { alias: { '~': resolve('frontend') } },
-  build: {
-    outDir: resolve('webroot'),
-    emptyOutDir: true,
-    target: 'esnext',
-    rollupOptions: { input: [resolve('frontend/routes/index.html')] },  // add one per route
-  },
-});
-```
-
-**tsconfig.json** (in root): Lit needs `"experimentalDecorators": true`, `"useDefineForClassFields": false`, `"moduleResolution": "bundler"`, `"paths": { "~/*": ["frontend/*"] }`, and `"include": ["frontend", "project.d.ts"]`.
-
----
-
 ## Auth & Permissions
 
 **project.gcl**:
@@ -524,8 +486,8 @@ export default defineConfig({
 1. Use the `/greycat` skill for backend work.
 2. `greycat lint` after EVERY change (0 errors required); `greycat fmt` to format.
 3. `Grep` before deleting; `greycat codegen ts` after backend type changes.
-4. Test: `greycat test` (backend); `vp build` + Lighthouse for frontend.
-5. Before releases: `/greycat:backend` (full backend review) and, if a `frontend/` exists, `/greycat:frontend`.
+4. Test: `greycat test` (backend); `vp check && vp build` for frontend.
+5. Before releases: `/greycat:backend` (full backend review) and, if `app/` exists, `/greycat:frontend`.
 
 ---
 
@@ -541,12 +503,10 @@ export default defineConfig({
 - [ ] `greycat codegen ts` re-run after backend type changes
 - [ ] Re-import path is upsert
 - [ ] New fields on persisted types are nullable OR `gcdata/` reset planned
-- [ ] Frontend on VitePlus (`vite-plus`) — Lit (shadow DOM) + Web Awesome (or equivalent) + `@greycat/web/sdk`; `@greycat/web` pinned as a registry tarball tracking `std`'s branch (managed with pnpm)
-- [ ] Route root gates on `gc.sdk.init()` before any `gc.<module>.*` call; `import '@greycat/web/sdk'` only (the package is headless, nothing else to import)
-- [ ] UI kit's own base stylesheet imported directly (Web Awesome: `dist/styles/webawesome.css`), then `frontend/theme.css` after it for brand overrides
-- [ ] App components render to shadow DOM (Lit default); no `createRenderRoot()` override without a concrete reason; no hardcoded colors/sizes (use the UI kit's design tokens)
-- [ ] Web Awesome imported per-component; icons self-hosted via lucide-static (no CDN fetch)
-- [ ] Lighthouse ≥ 90 perf/SEO/a11y/best-practices on BOTH mobile (default) and desktop (`--preset=desktop`)
+- [ ] Frontend dependencies are `vite-plus`, `typescript` 7, `@awesome.me/webawesome` and `@greycat/web` (`file:./lib/sdk_web`), nothing else; `autoInstallPeers: false`
+- [ ] Every page goes through `app/session.tsx` before any `gc.<module>.*` call
+- [ ] Web Awesome imported per component; icons served by the app; no hardcoded colors/sizes
+- [ ] `vp check && vp build` pass
 - [ ] Responsive: `viewport` meta, fluid layout, no horizontal scroll at 360px, adequate tap targets
 - [ ] SEO head present (title, meta description, canonical, OG/Twitter, JSON-LD, `lang`)
 - [ ] `robots.txt`, `sitemap.xml`, web manifest, and `llms.txt` shipped to `webroot/`

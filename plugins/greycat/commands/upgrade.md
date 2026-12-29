@@ -1,6 +1,6 @@
 ---
 name: upgrade
-description: Upgrade GreyCat libraries AND frontend package.json to latest, then lint + test and fix all issues in back and front
+description: Upgrade GreyCat libraries AND the frontend packages to latest, then lint + test and fix all issues in back and front
 allowed-tools: Bash(*), Read, Edit, Grep, Task
 ---
 
@@ -8,14 +8,14 @@ allowed-tools: Bash(*), Read, Edit, Grep, Task
 
 **Purpose**: Upgrade **both ends' dependencies** to latest, then **lint + test both ends and fix every failure the upgrade surfaces until green**:
 1. **Backend** — every `@library` in `project.gcl` to the newest release of its branch, with `greycat install --bump=latest`.
-2. **Frontend** — every `frontend/package.json` dependency to its latest published version (exact-pinned).
-3. **Verify + fix** — backend `greycat lint` + `greycat test`; frontend `pnpm lint` + `vp build` (+ `pnpm test` if the project uses Vitest). Fix all lint/type/test failures the upgrade introduced in **both** back and front, re-running after each fix until everything passes.
+2. **Frontend** — the frontend packages, after moving a project off the old stack.
+3. **Verify + fix** — backend `greycat lint` + `greycat test`; frontend `vp check` + `vp build`. Fix all lint/type/test failures the upgrade introduced in **both** back and front, re-running after each fix until everything passes.
 
 **Run When**: Monthly maintenance, before major releases, on announced breaking changes.
 
-## Two tracks — parallelize under ultracode
+## Two tracks, in order
 
-The **backend track** (bump `@library` → `greycat install` → `greycat fmt --mode=check` + `lint` → `greycat test` → fix loop) and the **frontend track** (bump `package.json` → `greycat codegen ts` → `pnpm lint` → `vp build`/`pnpm test` → fix loop) are largely independent. Under **ultracode/ultrathink**, dispatch them as **two parallel subagents** (`Task`) and reconcile at the end; otherwise run sequentially.
+The **backend track** (bump `@library` → `greycat install` → `greycat fmt --mode=check` + `lint` → `greycat test` → fix loop) and the **frontend track** (`vp update` → `greycat codegen ts` → `vp check` → `vp build` → fix loop) run one after the other: the frontend takes its SDK and its types from the libraries the backend track installs.
 
 ---
 
@@ -76,84 +76,45 @@ See `/greycat:migrate` Operation A and D for the full safe-rollback flow.
 
 ---
 
-## Frontend Step 6: package.json upgrade + fix
+## Frontend Step 6: upgrade + fix
 
-Stack: **VitePlus (`vp`) + Lit (shadow DOM) + TypeScript + Web Awesome (or equivalent) + @greycat/web/sdk + lucide-static, pnpm.**
+Skip it when the project has no frontend (`app/`, or `frontend/` on the old stack). The stack is **Vite+, TypeScript 7, Web Awesome and the GreyCat SDK, nothing else**; `lib/std/skills/reference/webapp.md` holds the reference `package.json` and config. A project with any other dependency goes through [Moving off the old stack](#moving-off-the-old-stack) first.
 
-If `frontend/` exists, upgrade **every** dependency to its latest published version (not just the stack below). Pin **exact latest** (no `^`/`~`). The **core** stack must stay present and current; the tooling rows are upgraded only if the project already uses them:
-
-| Package | Role |
-|---------|------|
-| `lit` | web components |
-| `@awesome.me/webawesome` | UI kit (must satisfy `@greycat/web`'s peer range) |
-| `lucide-static` | icons (native, self-hosted SVG) |
-| `@greycat/web` | typed SDK client only — headless, no components/CSS (registry tarball, not npm) |
-| `vite-plus` | build toolchain (`vp`) |
-| `typescript` | language |
-| `vitest` | frontend tests — optional, only if the project uses it |
-| `lighthouse` | perf/SEO/a11y audits — optional CLI/script |
-| `i18next` (+ language detector) | i18n, if multi-locale |
-| `maplibre-gl` / `chart.js` / `d3` | maps & data-viz, if used |
+`@greycat/web` needs no bump: it is `file:./lib/sdk_web`, and Step 3 moved `sdk_web` with `std`.
 
 ```bash
-cd frontend
-pnpm outdated           # inspect current vs latest for ALL deps
-pnpm up --latest        # bumps every dep (deps + devDeps) to latest
-# then re-pin to exact versions in package.json (drop ^/~) and reinstall
-pnpm install
+vp update --latest        # vite-plus, typescript, @awesome.me/webawesome
+vp install
+greycat codegen ts        # regenerate the typed client against the upgraded backend
+vp check --fix            # format, lint, types
+vp build
 ```
-> `@greycat/web` is not on npm — bump it by re-pinning its registry tarball URL to track the project's `std` branch/version (see frontend stack notes), **not** via `pnpm up`.
 
-**pnpm release-age gate**: pnpm 11 may reject just-published packages (and ignores `minimumReleaseAgeExclude` for that audit). To ship trusted just-released tooling, set `minimumReleaseAge: 0` (or add exact exclusions) in `pnpm-workspace.yaml`.
+**Fix loop**: fix every `vp check` / `vp build` failure and re-run until both pass, then open each page with `greycat dev`. A renamed Web Awesome event or slot shows in no check.
 
-**Verify + fix (frontend)**:
-```bash
-greycat codegen ts        # regen typed client against upgraded backend
-cd frontend
-pnpm lint                 # typecheck (always)
-pnpm test                 # vitest (only if the project uses it)
-vp build                  # production build (always)
-```
-**Fix loop**: major bumps (Web Awesome/Lit/TypeScript/Vite-Plus) can change component APIs, types, and build config — check changelogs. **Fix every `pnpm lint` / `vp build` failure** (plus `pnpm test` if Vitest is configured), re-running until all pass. Then serve (`greycat dev`) and, if the project has a Lighthouse script/CLI, confirm perf/SEO/a11y/best-practices ≥ 90.
+### Moving off the old stack
 
-### Migrating an existing project from Shoelace to Web Awesome
+A one-time migration, for a project that has `lit`, `@shoelace-style/shoelace`, `lucide-static`, a `frontend/` directory, or `@greycat/web` pinned to a tarball URL. Show the user what will change and confirm (AskUserQuestion) before starting. Work on a branch, page by page.
 
-Shoelace is sunset (its repo is archived) — Web Awesome is the successor and the only UI kit `/greycat:scaffold` and `/greycat:init` now prescribe. Detect a project still on the old kit:
-```bash
-grep -q '"@shoelace-style/shoelace"' frontend/package.json && echo "⚠ still on Shoelace — migrate to Web Awesome"
-```
-This is a **one-time structural migration**, not a routine bump — do it once, then the Step 6 loop above handles future upgrades normally.
+| Old | Now |
+|-----|-----|
+| `frontend/`, `frontend/routes/` | `app/`, `app/pages/` (`git mv`) |
+| `@greycat/web` tarball from `get.greycat.io` | `greycat install sdk_web`, then `"@greycat/web": "file:./lib/sdk_web"` |
+| `LitElement` root of a page | `index.tsx` calling `start(...)` of `app/session.tsx` |
+| `LitElement` component, `@property` | a function returning an element, its parameters |
+| `@state` + `render()` | keep the element, set its properties, or `replaceChildren` |
+| ``html`<x .p=${v} @click=${f}>` `` | `<x p={v} onclick={f} />` |
+| `static styles` | a `.css` file next to the component, nested under its class |
+| `disconnectedCallback` | nothing: a page change unloads the document |
+| `experimentalDecorators`, `useDefineForClassFields` | `"jsx": "react-jsx"`, `"jsxImportSource": "@greycat/web"` |
+| `lucide-static`, `icons.ts` | `<wa-icon>`, served by the app (`setIconPath`) |
+| Shoelace `sl-*` | Web Awesome `wa-*`: [migration guide](https://webawesome.com/docs/resources/migrating-from-shoelace/) |
+| `gui-*` components of `@greycat/web` | Web Awesome, or a plain `<table>` |
+| Vitest, ESLint, Prettier, `tsc` scripts | `vp test`, `vp check` |
+| `i18next`, `moment`, `lodash`, ... | the browser: `Intl`, `structuredClone`, `Map.groupBy`, ... |
+| `chart.js`, `d3`, `maplibre-gl` | no replacement in the stack for a rich chart or a map: a simple chart is an `<svg>` in JSX. Ask the user before dropping a view that needs more |
 
-1. **Swap the dependency**: `@shoelace-style/shoelace` → `@awesome.me/webawesome` in `package.json`; `pnpm install`.
-2. **Mechanical rename** across `frontend/**/*.ts` and `frontend/**/*.html` — review the diff, `sl-` is a substring that can false-positive on unrelated words:
-   ```bash
-   grep -rl "@shoelace-style/shoelace" frontend --include="*.ts" | xargs sed -i \
-     -e "s/@shoelace-style\/shoelace/@awesome.me\/webawesome/g"
-   grep -rl '\bsl-[a-z-]\+\b\|--sl-' frontend --include="*.ts" --include="*.html" | xargs sed -i \
-     -e 's/\bsl-\([a-z-]\+\)\b/wa-\1/g' \
-     -e 's/--sl-/--wa-/g' \
-     -e 's/sl-theme-light/wa-light/g'
-   ```
-3. **Manual review — components that changed shape, not just prefix** (the sed above only renames the tag, not the API):
-
-   | Shoelace | Web Awesome | What changed |
-   |----------|-------------|---------------|
-   | `<sl-alert>` | `<wa-callout>` | static/inline only — toast moved to a separate Pro `<wa-toast>` |
-   | `<sl-menu>` + `<sl-menu-item>` | `<wa-dropdown>` + `<wa-dropdown-item>` | no standalone menu component anymore |
-   | `<sl-icon-button>` | `<wa-button>` + icon child | compact/icon-only styling is auto-detected, not a distinct tag |
-   | `<sl-radio-button>` | `<wa-radio appearance="button">` | no dedicated component, it's an appearance variant |
-   | `<sl-range>` | `<wa-slider>` | adds multi-thumb via a `range` attribute |
-   | `<sl-image-comparer>` | `<wa-comparison>` | same slots/attributes, renamed only |
-
-4. **Attribute/slot renames** (unrecognized attributes fail silently, they don't error): `help-text`→`hint` · `prefix`/`suffix` slots→`start`/`end` · `clearable`→`with-clear` · `variant="primary"`→`variant="brand"` · `outline` boolean→`appearance="outlined"` · `circle` boolean removed (icon-only auto-detected; use `pill` for a circular shape).
-5. **Theme file**: replace any `@shoelace-style/shoelace/dist/themes/(light|dark).css` import with `@awesome.me/webawesome/dist/styles/webawesome.css` (Web Awesome's own base stylesheet — tokens + light/dark, imported directly), then `frontend/theme.css` **after** it for brand overrides (see `/greycat:frontend` §3c). Light/dark is now the `wa-light`/`wa-dark` class on `<html>`, not a theme-file swap.
-6. **Events**: most custom events renamed `sl-*` → `wa-*` (a few, like `change`, are now native and fire without a prefix). Stale listener strings don't error, they just silently stop firing:
-   ```bash
-   grep -rn "addEventListener(['\"]sl-" frontend --include="*.ts" && echo "⚠ stale sl-* event listener — check the new event name"
-   ```
-7. **Verify + fix**: run the Step 6 loop (`greycat codegen ts && pnpm lint && vp build`), then manually exercise every migrated view — silent breakage (a missed attribute rename, `variant="primary"` now rendering neutral instead of brand color, a stale `--sl-*` override doing nothing) won't surface as a build or lint failure.
-
-Full reference: https://webawesome.com/docs/resources/migrating-from-shoelace/
+Shoelace events that became native names (`sl-change` → `change`) and `variant="primary"` (now `brand`) fail silently: click through each migrated page. The migration is done when the `stack` lens of `/greycat:frontend` reports nothing.
 
 ---
 
@@ -238,14 +199,10 @@ greycat test                   # tests
 greycat serve                  # runtime
 ```
 
-**Frontend** (if `frontend/` exists):
+**Frontend** (if `app/` exists):
 ```bash
-cd frontend
-grep -E '"(lit|@awesome.me/webawesome|typescript|vite-plus)"' package.json  # core stack, exact-pinned, no ^/~
-pnpm lint                      # typecheck (always)
-pnpm test                      # vitest (only if the project uses it)
-vp build                       # production build (always)
-pnpm lighthouse:ci             # perf/SEO/a11y/best-practices ≥ 90 — optional: the script if present, else the lighthouse CLI
+vp check                       # format, lint, types
+vp build                       # production build
 ```
 
-**Definition of done**: `greycat lint && greycat test` and `pnpm lint && vp build` (plus `pnpm test` if the project uses Vitest) pass with no upgrade-introduced failures remaining.
+**Definition of done**: `greycat lint && greycat test` and `vp check && vp build` pass with no upgrade-introduced failures remaining.

@@ -267,7 +267,7 @@ Every `@expose` body wraps in `try { … } catch (ex) { error("..."); throw ex; 
   ```
 
 ### 5.6 Frontend / LLM consumption
-These endpoints feed the **Lit + Web Awesome + `@greycat/web`** frontend via the generated client and back the `llms.txt` index. Return lean `@volatile …View` types; self-documenting params clarify both the TS SDK and `llms.txt`. After any type/`@expose` change, regenerate the client: `greycat codegen ts`. Full frontend review: `/greycat:frontend`.
+These endpoints feed the frontend via the generated client and back the `llms.txt` index. Return lean `@volatile …View` types; self-documenting params clarify both the TS SDK and `llms.txt`. After any type/`@expose` change, regenerate the client: `greycat codegen ts`. Full frontend review: `/greycat:frontend`.
 
 ---
 
@@ -309,7 +309,7 @@ Per gap: file, function names, ready template, priority, rationale. Templates us
   Assert::isTrue(failed);
 }
 ```
-**Propose templates in the report only** — never write test files during analysis. Writing `test/<feature>_test.gcl` (with `TODO:` markers, then `greycat lint` + `greycat test` to confirm they compile) happens only if the user opts in during Cleanup. (Frontend/Vitest + Lighthouse coverage lives in `/greycat:frontend`.)
+**Propose templates in the report only** — never write test files during analysis. Writing `test/<feature>_test.gcl` (with `TODO:` markers, then `greycat lint` + `greycat test` to confirm they compile) happens only if the user opts in during Cleanup. (Frontend tests live in `/greycat:frontend`.)
 
 ---
 

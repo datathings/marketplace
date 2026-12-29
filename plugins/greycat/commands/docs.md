@@ -12,9 +12,9 @@ allowed-tools: Bash, Read, Grep, Glob, Write, Edit, Task
 
 **ultrathink + ultracode** — read the actual code, never emit boilerplate. README.md (feature scan), API.md (`@expose` scan), MCP.md (`@tag("mcp")` scan), and the Phase-5 SEO/`llms.txt` artifacts are INDEPENDENT deliverables: when parallel subagents / ultracode are available, draft them as PARALLEL subagents (one each), then assemble & write. Otherwise generate sequentially.
 
-**Frontend stack** (referred to below as *the frontend stack*): VitePlus (`vp`) + Lit (shadow DOM) + TypeScript + Web Awesome (or equivalent) + `@greycat/web/sdk` + lucide-static, pnpm; note i18next / maplibre-gl / Vitest (optional) if present.
+**Frontend stack** (referred to below as *the frontend stack*): Vite+ (`vp`), TypeScript 7, Web Awesome and the GreyCat SDK, nothing else.
 
-**Lighthouse** (referred to below): audit both mobile (default) and desktop (`--preset=desktop`), target ≥ 90 per category — via the project's lighthouse script (`:desktop` / `:ci` variants) if present, else the `lighthouse` CLI against the served app (`greycat serve`/`dev` first). Optional tooling.
+**Lighthouse** (referred to below): audit both mobile (default) and desktop (`--preset=desktop`) with the `lighthouse` CLI against the served app, target ≥ 90 per category. Optional, never a project dependency.
 
 ---
 
@@ -22,7 +22,7 @@ allowed-tools: Bash, Read, Grep, Glob, Write, Edit, Task
 
 ### Detect features
 ```bash
-# Frontend: frontend/ directory, or lit / @awesome.me/webawesome / @greycat/web in package.json
+# Frontend: app/ directory, or vite-plus / @awesome.me/webawesome / @greycat/web in package.json
 # Tests:    test/ directory
 # Libs:     @library in project.gcl
 # Auth:     @permission / @role in project.gcl
@@ -44,7 +44,7 @@ grep -rn "@expose" src/ --include="*.gcl"                # endpoints (@expose ma
 
 1. **Title + 1-line description**
 2. **Overview** — GreyCat version; the frontend stack if any; key feature counts (N types, M endpoints, auth?, search?, MCP?)
-3. **Quick Start** — prerequisites, `git clone`, `greycat install`, `pnpm install` (if frontend), `greycat serve` (or `greycat dev` to also run the frontend watcher), `greycat run import`. If frontend: run Lighthouse (above) to audit performance/SEO.
+3. **Quick Start** — prerequisites, `git clone`, `greycat install`, `vp install` (if frontend), `greycat serve` (or `greycat dev` to also run the frontend watcher), `greycat run import`. If frontend: run Lighthouse (above) to audit performance/SEO.
 4. **Architecture** — data model (auto-extracted types), service layer (list services), API endpoints table (`| Endpoint | Permission | Description |`)
 5. **Development** — project structure (see CLAUDE.md template); common commands: `greycat lint/fmt`, `greycat build/test/serve/run/codegen`, `greycat dev`, `greycat codegen ts`, Lighthouse (above); workflow (lint after each change, `greycat codegen ts` after backend type changes)
 6. **Testing** — `greycat test`, current coverage stats
@@ -178,7 +178,7 @@ paths:
 
 ## Phase 5: Frontend SEO & LLM-friendly discoverability (if frontend detected)
 
-Generate/refresh machine-readable artifacts so search engines **and LLM agents** can navigate the app. Source generated into `frontend/public/` (or written directly to `webroot/`).
+Generate/refresh machine-readable artifacts so search engines **and LLM agents** can navigate the app. Source generated into `app/public/` (or written directly to `webroot/`).
 
 ### 5.1 `llms.txt` (always)
 A concise Markdown map for LLM agents: purpose, key routes, and public `@expose` endpoints (from Phase 2). Optionally also emit `llms-full.txt` with expanded endpoint docs.
@@ -204,7 +204,7 @@ User-agent: *
 Allow: /
 Sitemap: https://<host>/sitemap.xml
 ```
-Emit a `sitemap.xml` listing crawlable routes and a `site.webmanifest` (name, icons, theme/background color).
+With a `hostname`, the `greycat()` Vite plugin writes `robots.txt` and `sitemap.xml` at build time: set it instead of writing them by hand. Emit a `site.webmanifest` (name, icons, theme/background color).
 
 ### 5.4 Lighthouse audit doc
 Record how to audit (Lighthouse, above). Target ≥ 90 in performance/SEO/accessibility/best-practices; note current scores in the README "Performance" subsection.
