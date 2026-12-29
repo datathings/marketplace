@@ -84,7 +84,7 @@ grep -rn "^//.*\(fn \|type \|var \)" src/ --include="*.gcl"   # commented-out co
 ### 1.3 Duplication
 ```bash
 grep -rn "if.*== null.*return null" src/ --include="*.gcl"
-grep -rn "^fn [a-z_][a-zA-Z0-9_]*(" src/ --include="*.gcl" | awk -F: '{print $3}' | sort | uniq -d
+grep -rn "^fn [a-z_][a-zA-Z0-9_]*(" src/ --include="*.gcl" | cut -d: -f3- | sort | uniq -d
 ```
 Repeated validation → extract a helper. Types with >70% field overlap → shared base. Identical 5+ line blocks in 3+ files (error handling especially) → extract.
 
@@ -194,8 +194,7 @@ Custom sort → `items.sort_by(Item::field, SortOrder::desc)`. Custom min/max �
 
 ### 4.5 Useless one-line wrappers — **LOW**
 ```bash
-for f in $(find src -name "*.gcl"); do \
-  awk '/^fn [a-z_].*\{$/{l=NR;h=$0;getline;if($0~/^\s*return .*::/)print FILENAME":"l": "h}' "$f"; done
+grep -rn -A1 --include='*.gcl' '^fn [a-z_].*{$' src | grep -E '^[^:]+-[0-9]+-[[:space:]]*return .*::'
 ```
 `fn get_user(id) { return UserService::find_by_id(id); }` adds nothing — call directly.
 

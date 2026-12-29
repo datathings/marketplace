@@ -7,7 +7,7 @@ allowed-tools: Bash(*), Read, Edit, Grep, Task
 # Upgrade GreyCat + Frontend
 
 **Purpose**: Upgrade **both ends' dependencies** to latest, then **lint + test both ends and fix every failure the upgrade surfaces until green**:
-1. **Backend** — every `@library` in `project.gcl` to latest from get.greycat.io.
+1. **Backend** — every `@library` in `project.gcl` to the newest release of its branch, with `greycat install --bump=latest`.
 2. **Frontend** — every `frontend/package.json` dependency to its latest published version (exact-pinned).
 3. **Verify + fix** — backend `greycat lint` + `greycat test`; frontend `pnpm lint` + `vp build` (+ `pnpm test` if the project uses Vitest). Fix all lint/type/test failures the upgrade introduced in **both** back and front, re-running after each fix until everything passes.
 
@@ -24,58 +24,34 @@ The **backend track** (bump `@library` → `greycat install` → `greycat fmt --
 **Core**: `std` (required), `explorer` (dev UI).
 **Other published**: `ai`, `algebra`, `kafka`, `mqtt`, `opcua`, `ftp`, `ssh`, `osm`, `useragent`, `finance`, `powerflow`, `powergrid` (successor to `powerflow`), `text_search`, `fcs`, and Pro-licensed `ifc`, `sql`, `openid`.
 
-> `s3` is **not** a library — S3 access is part of `std` (IO). Don't add `@library("s3", ...)`.
-> **Resolve each library from its OWN endpoint** — don't assume one shared version. The only name quirk: `std`'s URL path is `core`.
+> S3 access is the `s3` library: `greycat install s3`.
+> Never look a version up with `curl` and write it with `sed`: `greycat install --bump` picks the registry of the project and rewrites every pin at once.
 
 ---
 
-## Backend Step 1: Resolve latest per lib
+## Backend Step 1: Preview
 
-URL path-name = `@library` name, except `std` → `core`:
 ```bash
-latest_version() {           # $1 = @library name
-  local path="$1"; [ "$1" = "std" ] && path="core"     # std's URL path is 'core'
-  curl -s "https://get.greycat.io/files/${path}/dev/latest" | cut -d'/' -f2
-}
+greycat install --bump=latest --dry-run    # prints `update <lib> <old> -> <new>`; project.gcl is not touched
 ```
 
-## Backend Step 2: Detect current libraries
+`--bump=latest` takes the newest release of the branch each pin already names (`-dev`, `-stable`), any major.minor. `--bump` alone stays within the declared major.minor. Add `--branch=<name>` only when the user asks to change branch.
+
+No `update` line → the backend is up to date: skip to the frontend track.
+
+## Backend Step 2: Confirm (AskUserQuestion)
+
+Show the preview as a table, then ask: **A)** Yes, update all (Recommended) · **B)** Stay within the current major.minor (`--bump`) · **C)** Cancel. Point out any library whose major changes.
+
+## Backend Step 3: Bump and install
 
 ```bash
-CURRENT_LIBS=$(grep -o '@library("[^"]*"' project.gcl | sed 's/@library("//;s/"//' | sort -u)
-[ -z "$CURRENT_LIBS" ] && { echo "ERROR: no @library in project.gcl"; exit 1; }
+greycat install --bump=latest              # rewrites the pins in project.gcl, then installs them
 ```
 
-## Backend Step 3: Compare (early-exit if all up-to-date)
-
-For each `lib in $CURRENT_LIBS`:
-```bash
-CURRENT_VERSION=$(grep "@library(\"$lib\"" project.gcl | sed -n "s/.*@library(\"$lib\", \"\([^\"]*\)\").*/\1/p")
-LATEST_VERSION=$(latest_version "$lib")            # per-lib endpoint
-[ -z "$LATEST_VERSION" ] && { echo "  WARN: no published version for '$lib' — skipping"; continue; }
-
-[ "$CURRENT_VERSION" = "$LATEST_VERSION" ] && echo "  ✓ $lib $CURRENT_VERSION (up-to-date)" \
-    || { echo "  ↑ $lib $CURRENT_VERSION → $LATEST_VERSION"; UPDATES_NEEDED=true; }
-```
-
-## Backend Step 4: Confirm (AskUserQuestion)
-
-Show summary table, then ask: **A)** Yes, update all (Recommended) · **B)** Show what changes in `project.gcl` first · **C)** Cancel. For "Show changes" → display before/after `@library` lines, then re-ask.
-
-## Backend Step 5: Update project.gcl
+## Backend Step 4: Verify + fix
 
 ```bash
-for lib in $CURRENT_LIBS; do
-  LATEST_VERSION=$(latest_version "$lib")           # per-lib endpoint (see Step 1)
-  [ -z "$LATEST_VERSION" ] && continue
-  sed -i "s/@library(\"$lib\", \"[^\"]*\")/@library(\"$lib\", \"$LATEST_VERSION\")/" project.gcl
-done
-```
-
-## Backend Step 6: Install + verify + fix
-
-```bash
-greycat install
 greycat fmt --mode=check
 greycat lint
 greycat test
@@ -83,7 +59,7 @@ greycat test
 
 **Fix loop**: the upgrade CAN break backend code (renamed/removed fns, changed signatures, deprecated decorators). Don't stop at reporting — **fix every lint/test failure**, re-running `greycat lint && greycat test` until both pass. See "Migration of breaking changes" and "Troubleshooting" for common patterns and single-lib rollback.
 
-## ⚠ Backend Step 7: Persisted schema check
+## ⚠ Backend Step 5: Persisted schema check
 
 Library upgrades can change persisted-type shapes. If `gcdata/` holds data from the previous version, the server may refuse to start on a schema mismatch — **NO automatic migration**.
 1. `./bin/greycat serve` — try startup; abort if it errors on schema.
@@ -95,13 +71,12 @@ Library upgrades can change persisted-type shapes. If `gcdata/` holds data from 
 See `/greycat:migrate` Operation A and D for the full safe-rollback flow.
 
 ### Adding new libraries
-1. Add `@library("kafka", "<latest>");` to `project.gcl`.
-2. Run `/greycat:upgrade` (auto-detects new libs).
-3. Verify: `ls lib/ | grep kafka`, `greycat lint`, `greycat run`.
+1. Run `greycat install kafka`: it writes the `@library` pragma, on the branch of the `std` pin, and installs the library.
+2. Verify: `ls lib/ | grep kafka`, `greycat lint`, `greycat run`.
 
 ---
 
-## Frontend Step 8: package.json upgrade + fix
+## Frontend Step 6: package.json upgrade + fix
 
 Stack: **VitePlus (`vp`) + Lit (shadow DOM) + TypeScript + Web Awesome (or equivalent) + @greycat/web/sdk + lucide-static, pnpm.**
 
@@ -147,7 +122,7 @@ Shoelace is sunset (its repo is archived) — Web Awesome is the successor and t
 ```bash
 grep -q '"@shoelace-style/shoelace"' frontend/package.json && echo "⚠ still on Shoelace — migrate to Web Awesome"
 ```
-This is a **one-time structural migration**, not a routine bump — do it once, then the Step 8 loop above handles future upgrades normally.
+This is a **one-time structural migration**, not a routine bump — do it once, then the Step 6 loop above handles future upgrades normally.
 
 1. **Swap the dependency**: `@shoelace-style/shoelace` → `@awesome.me/webawesome` in `package.json`; `pnpm install`.
 2. **Mechanical rename** across `frontend/**/*.ts` and `frontend/**/*.html` — review the diff, `sl-` is a substring that can false-positive on unrelated words:
@@ -176,7 +151,7 @@ This is a **one-time structural migration**, not a routine bump — do it once, 
    ```bash
    grep -rn "addEventListener(['\"]sl-" frontend --include="*.ts" && echo "⚠ stale sl-* event listener — check the new event name"
    ```
-7. **Verify + fix**: run the Step 8 loop (`greycat codegen ts && pnpm lint && vp build`), then manually exercise every migrated view — silent breakage (a missed attribute rename, `variant="primary"` now rendering neutral instead of brand color, a stale `--sl-*` override doing nothing) won't surface as a build or lint failure.
+7. **Verify + fix**: run the Step 6 loop (`greycat codegen ts && pnpm lint && vp build`), then manually exercise every migrated view — silent breakage (a missed attribute rename, `variant="primary"` now rendering neutral instead of brand color, a stale `--sl-*` override doing nothing) won't surface as a build or lint failure.
 
 Full reference: https://webawesome.com/docs/resources/migrating-from-shoelace/
 
@@ -184,10 +159,13 @@ Full reference: https://webawesome.com/docs/resources/migrating-from-shoelace/
 
 ## Channels
 
-- **Dev**: `https://get.greycat.io/files/<lib>/dev/latest` — latest, may have breaking changes (**default** for this command).
-- **Release**: `https://get.greycat.io/files/<lib>/releases/latest` — stable.
+A pin names its branch in its suffix (`-dev`, `-stable`), and a bump stays on it. To move the whole project onto another branch:
 
-⚠ `<lib>` is the **URL path-name**: `@library("std", ...)` → path `core` (e.g. `.../files/core/dev/latest`); all others match (`ai`, `explorer`, `algebra`, `kafka`, …).
+```bash
+greycat install --bump=latest --branch=stable --dry-run    # preview, then again without --dry-run
+```
+
+⚠ Read the preview first: `stable` can be an older major than `dev` (`9.0.x-dev -> 8.4.x-stable`), which is a downgrade. An older GreyCat may not open a store written by a newer one, so do not run it on a project with data.
 
 ---
 
@@ -198,12 +176,11 @@ Full reference: https://webawesome.com/docs/resources/migrating-from-shoelace/
 - Save output: `greycat lint 2>&1 | tee lint-errors.txt`
 - Common patterns: function renamed/removed, signature changed, decorator deprecated.
 - **Rollback**: `git checkout project.gcl && greycat install && greycat lint`
-- **Incremental**: update ONE lib at a time in `project.gcl`, lint between each.
+- **Incremental**: `greycat install <name>@<version>` for ONE lib at a time, lint between each.
 
 ### Fetch fails
 ```bash
-ping get.greycat.io
-curl -v "https://get.greycat.io/files/core/dev/latest"   # std's URL path is 'core'
+greycat install --bump=latest --dry-run --log=trace
 ```
 
 ### Install fails

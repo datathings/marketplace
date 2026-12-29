@@ -236,6 +236,8 @@ greycat restore <archive>      # stop the server first, then restore
 ```
 In-process equivalent: `Runtime::backup()` (a delta, or a full once the chain holds `GREYCAT_MAX_BACKUP_DELTAS` deltas, default 287). `GREYCAT_MAX_BACKUP_FULLS` (default 3) full backups are kept, each with its deltas; a delta restores only with its whole chain in the same directory. A raw `tar -czf snap.tgz gcdata/` is only consistent when the server is stopped.
 
+**Coming from GreyCat 8**: `Runtime::backup()` replaces `backup_full()` and `backup_delta()`, and `GREYCAT_MAX_BACKUP_FULLS` replaces `GREYCAT_MAX_BACKUP_FILES`. A job that called `backup_full()` and copied that one archive elsewhere now often copies a delta, which does not restore alone: copy the whole backup directory, or force a full every time with `GREYCAT_MAX_BACKUP_DELTAS=0` (`greycat backup --full` on the command line).
+
 ### D.3 Diagnostics
 ```bash
 du -sh gcdata/
