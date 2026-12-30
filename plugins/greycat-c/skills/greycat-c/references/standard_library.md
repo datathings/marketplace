@@ -2,7 +2,7 @@
 
 ## Overview
 
-The GreyCat Standard Library provides essential data structures, I/O operations, runtime features, and utilities for GCL applications. Documentation tracks GreyCat SDK **9.0** (see [SKILL.md](../SKILL.md) for the change summary; `.gcl` signatures re-verified at upstream `57512d579`). **Breaking in 9.0:** `ErrorCode`, `License` / `LicenseType`, `RuntimeInfo.license`, `IdentityGrantType`, `Identity.grants` and `Task::header` / `headers` / `uri` / `body` were removed; `@raw` is gone (an `@expose`d function takes `runtime::HttpRequest` / returns `runtime::HttpResponse` instead); `nodeList` is positional (`set` removed); grants are per-permission (`Identity::grant(name, target, permission)`); `Tensor.scale(value, inPlace: bool)`. **New:** `nodeSet<V>`, `nodeIndexSet<K, V>`, `nodeTimeSet<T>`, `nodeGeoSet<T>`, `Identity::sign_in(id, ttl)`, `Task::result(task_id)` + `Job` results kept on disk, `Task.worker_id` / `Task.jobs`, `Identity` tokens (`tokens` / `revoke_token(s)`, labels), `Runtime::program()`, `Tensor.mean/min/max`, `GeoBox.crosses_antimeridian/lobes`, permissions `files:read` / `files:write` / `tasks:read` / `tasks:cancel`. (8.4 moved S3/XML out of std into the `s3` / `xml` libraries — see [XML and S3 moved out of std](#xml-and-s3-moved-out-of-std).) The library is organized into four modules:
+The GreyCat Standard Library provides essential data structures, I/O operations, runtime features, and utilities for GCL applications. Documentation tracks GreyCat SDK **9.0** (see [SKILL.md](../SKILL.md) for the change summary; `.gcl` signatures re-verified at upstream `a01c7a47a`). **Breaking in 9.0:** `ErrorCode`, `License` / `LicenseType`, `RuntimeInfo.license`, `IdentityGrantType`, `Identity.grants` and `Task::header` / `headers` / `uri` / `body` were removed; `@raw` is gone (an `@expose`d function takes `runtime::HttpRequest` / returns `runtime::HttpResponse` instead); `nodeList` is positional (`set` removed); grants are per-permission (`Identity::grant(name, target, permission)`); `Tensor.scale(value, inPlace: bool)`. **New:** `nodeSet<V>`, `nodeIndexSet<K, V>`, `nodeTimeSet<T>`, `nodeGeoSet<T>`, `Identity::sign_in(id, ttl)`, `Task::result(task_id)` + `Job` results kept on disk, `Task.worker_id` / `Task.jobs`, `Identity` tokens (`tokens` / `revoke_token(s)`, labels), `Runtime::program()`, `Tensor.mean/min/max`, `GeoBox.crosses_antimeridian/lobes`, permissions `files:read` / `files:write` / `tasks:read` / `tasks:cancel`. (8.4 moved S3/XML out of std into the `s3` / `xml` libraries — see [XML and S3 moved out of std](#xml-and-s3-moved-out-of-std).) The library is organized into four modules:
 
 - **core** - Fundamental types and data structures (primitives, time/date, nodes, tensors, geo, error handling, math)
 - **runtime** - Scheduled/recurring tasks (Scheduler + periodicities), background job processing (Task/Job/await), application logging, identity/authentication, system-information queries, raw HTTP request/response (`runtime::HttpRequest` / `runtime::HttpResponse`), OpenAPI export, MCP server endpoints
@@ -176,7 +176,7 @@ Two-dimensional structure of values of any type.
 //   set_row(row, v: T), get_row(row): T, add_row(v: T), remove_row(row),
 //   sort(col: any, order: SortOrder), sort_by(col: any, cell_field: field, order),
 //   init(rows, cols)
-// @expose @permission("debug") static native fn applyMappings(table, mappings: Array<TableColumnMapping>): Table
+// @expose @permission("admin") static native fn applyMappings(table, mappings: Array<TableColumnMapping>): Table
 type TableColumnMapping { column: int; extractors: Array<any>; }
 ```
 `sort(col, order)` (8.4): rows with a null cell go **last whatever the order**, keeping their relative order; mixed `int`/`float` cells sort numerically as floats; a nullable single-typed column keeps sorting as that type (one null used to demote the whole column to a raw-bits comparison).
@@ -190,15 +190,15 @@ Persistent graph node primitives. All are `native` and stored to disk.
 - **`nodeList<T>`** - **positional list (breaking, 9.0)**: values are appended with `add(value)` (at position `size()`) and removed with `remove(index): bool` (later values shift down; `false` outside `0..size()-1`), **never written at an index — `set(index, value)` was removed**. An index is a position `0..size()-1`; concurrent appends are all kept (merge order). `get(index)` (null outside the range), `resolve(index)` (value at the position, the **last** value past the end, null if negative/empty), `resolveEntry(index): Tuple<int,T>?`, `rangeSize(from, to)` (positions holding a value), `firstIndex()` = 0 / `lastIndex()` = `size()-1` (null when empty), `first`/`last`, `removeAll`, static `sample`/`info`.
 - **`nodeIndex<K, V>`** - keyed map, O(log n). `set(key, value)` (**throws on a null key**, upstream `57512d579`; `get` / `containsKey` / `remove` of null find nothing), `get(key)`, `containsKey(key: K): bool` (new; true when the key holds a value, null included), `remove(key)`, `search(key, max): Array<SearchResult<K,V>>`, static `search_closest`, static `sample`/`info`.
 - **`nodeGeo<T>`** - geo-indexed series. `get(geo)`, `containsKey(index: geo): bool` (new), `set(geo, value)`, `resolve(geo)` (the entry at the point, else the closest **before** it on the curve a `for` loop walks — not the nearest in space; null if none), `rangeSize(from: geo, to: geo)`, `firstIndex`/`lastIndex` (first / last key on the curve, **not** the SW / NE corners), `search(center: geo, max: int): Array<SearchResult<geo,T>>`, etc. **8.4:** a range `for (g, v in idx[a..b])` and `rangeSize(a, b)` cover **only the box** spanned by any two opposite corners (they used to walk the whole curve stretch between them, outside the box too); `idx[b..a]` walks it backwards. Static `sample(refs, from, to, maxRows, mode)` returns no row outside the box (a `null` corner = the world's).
-- **`nodeSet<V>`** (**new in 9.0**, `@iterable`) - persistent set of unique values compared by deep equality, membership in O(log n). `size(): int`, `add(value: V): bool` (true if new; throws on null), `contains(value: V): bool`, `remove(value: V)`, `removeAll()`, static `sample(refs: Array<nodeSet>, from: any?, maxRows: int, mode: SamplingMode): Table`, static `info(nodes: Array<nodeSet>): Array<NodeInfo>` (both `@expose @permission("debug")`). Concurrent merges never conflict (adds/removes of both sides apply).
+- **`nodeSet<V>`** (**new in 9.0**, `@iterable`) - persistent set of unique values compared by deep equality, membership in O(log n). `size(): int`, `add(value: V): bool` (true if new; throws on null), `contains(value: V): bool`, `remove(value: V)`, `removeAll()`, static `sample(refs: Array<nodeSet>, from: any?, maxRows: int, mode: SamplingMode): Table`, static `info(nodes: Array<nodeSet>): Array<NodeInfo>` (both `@expose @permission("admin")`). Concurrent merges never conflict (adds/removes of both sides apply).
 - **`nodeIndexSet<K, V>`** (**new in 9.0**, `@iterable`) - persistent multimap: per key a set of distinct values (keys compare as `nodeIndex` keys, values by deep equality; a key past 32 values spills into its own `nodeSet`). `size(): int` (number of pairs), `add(key: K, value: V): bool` (throws on a null key or value), `get(key: K): Array<V>?` (**null** if none; was an empty Array before upstream `57512d579`), `contains(key: K, value: V): bool`, `containsKey(key: K): bool` (new; the key holds a value), `remove(key: K, value: V)`, `removeKey(key: K)`, `removeAll()`, static `sample` / `info` (as nodeSet). Merges pair by pair, never conflicts; `removeKey`/`removeAll` remove only the pairs the task saw.
-- **`nodeTimeSet<T>`** (**new in 9.0**, `@iterable`) - time series where each timestamp holds a **set** of distinct values (deep equality). `size(): int` (number of (time, value) pairs, an empty set counts none), `add(exactTime: time, value: T): bool` (true if that time did not hold it yet; throws on null), `addKey(exactTime: time): bool` (new; gives the time an **empty set**: it stays, whatever values come and go, until `removeKey` / `removeAll`; true when not given one yet), `getAt(exactTime: time): Array<T>?` (empty Array for an empty set, **null** when the time is not there), `contains(exactTime: time, value: T): bool`, `containsKey(exactTime: time): bool` (new; holds a value or an empty set), `remove(exactTime: time, value: T)` (the time goes with its last value unless given an empty set), `removeKey(exactTime: time)` (**renamed from `removeAllAt`**, upstream `57512d579`; drops the values and the empty set), `removeAll()`, `resolve(): Array<T>?` (at the enclosing `at` scope time), `resolveAt(reqTime: time): Array<T>?` / `resolveAtWithin(reqTime: time, max_dephase: duration): Array<T>?` (closest previous timestamp; an empty Array = it landed on an empty set, never on an earlier time's values), `resolveTimeAt(reqTime: time): time?`, `resolveTimeValueAt(reqTime: time): Tuple<time, Array<T>>?`, `rangeSize(from: time, to: time): int` (pairs), `firstTime(): time?` (an empty set counts as a time, also for `lastTime` / `prev` / `next`) / `first(): Array<T>?` / `lastTime(): time?` / `last(): Array<T>?`, `prev(v: time): time?` / `next(v: time): time?`; `@expose @permission("debug")` static `sample(refs: Array<nodeTimeSet>, from: time?, to: time?, maxRows: int, mode: SamplingMode, maxDephasing: duration?, tz: TimeZone?): Table` (a time + value column per node; `dense`/`adaptative` give a row per pair, a time repeated per value; `fixed`/`fixed_reg` align rows on the grid, a grid point giving as many rows as the most values a node carries there, `null` padding, one row of `null` where no node carries a value; `fixed_reg` does not interpolate — reads as `fixed`; at most `maxRows` rows) and static `info(nodes: Array<nodeTimeSet>): Array<NodeInfo<time>>`. Merges pair by pair like nodeIndexSet.
-- **`nodeGeoSet<T>`** (**new in 9.0**, `@iterable`) - a nodeGeo where each point holds a **set** of distinct values (deep equality); a range `for (g, v in idx[a..b])` walks the box spanned by `a` and `b`, as for nodeGeo. `size(): int` (pairs), `add(index: geo, value: T): bool` (throws on null), `addKey(index: geo): bool` (new; gives the point an empty set, as nodeTimeSet), `get(index: geo): Array<T>?` (empty Array for an empty set, **null** when the point is not there), `resolve(index: geo): Array<T>?` (at the point, else the closest before it on the curve, not in space), `contains(index: geo, value: T): bool`, `containsKey(index: geo): bool` (new), `remove(index: geo, value: T)`, `removeKey(index: geo)` (**renamed from `removeAllAt`**), `removeAll()`, `rangeSize(from: geo, to: geo): int` (pairs in the box), `firstIndex(): geo?` / `first(): Array<T>?`, `lastIndex(): geo?` / `last(): Array<T>?` (first / last point on the curve, not the SW / NE corners); `@expose @permission("debug")`: static `sample(refs: Array<nodeGeoSet>, from: geo?, to: geo?, maxRows: int, mode: SamplingMode): Table` (point + value column per node, same row rules as nodeTimeSet), static `info(nodes: Array<nodeGeoSet>): Array<NodeInfo<geo>>`, `search(center: geo, max: int): Array<SearchResult<geo, T>>` (at most `max` values nearest `center`, one result per value). Merges pair by pair like nodeIndexSet.
+- **`nodeTimeSet<T>`** (**new in 9.0**, `@iterable`) - time series where each timestamp holds a **set** of distinct values (deep equality). `size(): int` (number of (time, value) pairs, an empty set counts none), `add(exactTime: time, value: T): bool` (true if that time did not hold it yet; throws on null), `addKey(exactTime: time): bool` (new; gives the time an **empty set**: it stays, whatever values come and go, until `removeKey` / `removeAll`; true when not given one yet), `getAt(exactTime: time): Array<T>?` (empty Array for an empty set, **null** when the time is not there), `contains(exactTime: time, value: T): bool`, `containsKey(exactTime: time): bool` (new; holds a value or an empty set), `remove(exactTime: time, value: T)` (the time goes with its last value unless given an empty set), `removeKey(exactTime: time)` (**renamed from `removeAllAt`**, upstream `57512d579`; drops the values and the empty set), `removeAll()`, `resolve(): Array<T>?` (at the enclosing `at` scope time), `resolveAt(reqTime: time): Array<T>?` / `resolveAtWithin(reqTime: time, max_dephase: duration): Array<T>?` (closest previous timestamp; an empty Array = it landed on an empty set, never on an earlier time's values), `resolveTimeAt(reqTime: time): time?`, `resolveTimeValueAt(reqTime: time): Tuple<time, Array<T>>?`, `rangeSize(from: time, to: time): int` (pairs), `firstTime(): time?` (an empty set counts as a time, also for `lastTime` / `prev` / `next`) / `first(): Array<T>?` / `lastTime(): time?` / `last(): Array<T>?`, `prev(v: time): time?` / `next(v: time): time?`; `@expose @permission("admin")` static `sample(refs: Array<nodeTimeSet>, from: time?, to: time?, maxRows: int, mode: SamplingMode, maxDephasing: duration?, tz: TimeZone?): Table` (a time + value column per node; `dense`/`adaptative` give a row per pair, a time repeated per value; `fixed`/`fixed_reg` align rows on the grid, a grid point giving as many rows as the most values a node carries there, `null` padding, one row of `null` where no node carries a value; `fixed_reg` does not interpolate — reads as `fixed`; at most `maxRows` rows) and static `info(nodes: Array<nodeTimeSet>): Array<NodeInfo<time>>`. Merges pair by pair like nodeIndexSet.
+- **`nodeGeoSet<T>`** (**new in 9.0**, `@iterable`) - a nodeGeo where each point holds a **set** of distinct values (deep equality); a range `for (g, v in idx[a..b])` walks the box spanned by `a` and `b`, as for nodeGeo. `size(): int` (pairs), `add(index: geo, value: T): bool` (throws on null), `addKey(index: geo): bool` (new; gives the point an empty set, as nodeTimeSet), `get(index: geo): Array<T>?` (empty Array for an empty set, **null** when the point is not there), `resolve(index: geo): Array<T>?` (at the point, else the closest before it on the curve, not in space), `contains(index: geo, value: T): bool`, `containsKey(index: geo): bool` (new), `remove(index: geo, value: T)`, `removeKey(index: geo)` (**renamed from `removeAllAt`**), `removeAll()`, `rangeSize(from: geo, to: geo): int` (pairs in the box), `firstIndex(): geo?` / `first(): Array<T>?`, `lastIndex(): geo?` / `last(): Array<T>?` (first / last point on the curve, not the SW / NE corners); `@expose @permission("admin")`: static `sample(refs: Array<nodeGeoSet>, from: geo?, to: geo?, maxRows: int, mode: SamplingMode): Table` (point + value column per node, same row rules as nodeTimeSet), static `info(nodes: Array<nodeGeoSet>): Array<NodeInfo<geo>>`, `search(center: geo, max: int): Array<SearchResult<geo, T>>` (at most `max` values nearest `center`, one result per value). Merges pair by pair like nodeIndexSet.
 - **Cursors** (`@volatile`; upstream `fe5bb1e21` added all but `nodeTimeCursor`) - `cursor()` on a keyed node or a `nodeList` returns one, walking entry by entry in `for` order, both ways; a set type stops once per (key, value) pair. `nodeTimeCursor<T>`, `nodeTimeSetCursor<T>`, `nodeListCursor<T>`, `nodeIndexCursor<K, V>`, `nodeSetCursor<V>`, `nodeIndexSetCursor<K, V>`, `nodeGeoCursor<T>`, `nodeGeoSetCursor<T>`; also built with `nodeTimeCursor<T> { n: series }`.
   - Place: `first()`, `last()`, `lessOrEq(k)`, `greaterOrEq(k)` (new; `nodeListCursor` has `seek(index: int)` instead of both). A new cursor stands nowhere until placed. Ordered seeks throw on hashed (`String`, object) and `float` keys; geo cursors follow the Z-order curve.
   - Move: `next()`, `previous()`, `skip_values(nb: int)` (throws on a negative `nb`); `nodeTimeCursor` also `skip_duration(d: duration)`, which interpolates `int` / `float` / `time` / `duration` values.
   - Read: `isValid(): bool`, `currentKey()` (time / key / geo, 0-based position on a list, the value on a `nodeSet`), `current()`; both null past an end. **Breaking: `nodeTimeCursor.currentTime()` was renamed `currentKey()`.**
-  - `for (k, v in cursor)` walks forward from the entry it stands on (a new cursor: from the first) and moves the cursor; a range `c[a..b]` or an `await` in the body throws. Adding or removing keys of the node while a cursor stands on an entry throws `concurrent modification`.
+  - `for (k, v in cursor)` walks forward from the entry it stands on (a new cursor: from the first) and moves the cursor; a range `c[a..b]` throws. Since upstream `a01c7a47a` the body of a loop over a node or a cursor can `await`: it goes on from the entry it stood on once the jobs merged, and ends at the last key the node held at its first `await`. Adding or removing keys of the node while a cursor stands on an entry throws `concurrent modification`.
 
 ```gcl
 type NodeInfo<T> { size: int; from: T?; to: T?; }
@@ -667,10 +667,10 @@ type RuntimeInfo {
 // (breaking, upstream `dccdde5c0`: bg_threads / fg_threads removed, mem_worker -> mem_workers + per-class mem_worker)
 
 type Runtime {
-  // @expose @permission("debug"): info(): RuntimeInfo, root(): any   (usage() removed upstream `e7630e693`)
+  // @expose @permission("admin"): info(): RuntimeInfo, root(): any   (usage() removed upstream `e7630e693`)
   // @expose @reserved @permission("api"): abi()
-  // @expose @reserved @permission("debug"): program()   (new in 9.0: the running program as `gcdata/program` holds it,
-  //   `.gcp` format, every type/function with code; HTTP only, caller needs admin + debug, else 403)
+  // @expose @reserved @permission("admin"): program()   (new in 9.0: the running program as `gcdata/program` holds it,
+  //   `.gcp` format, every type/function with code; HTTP only, caller needs admin)
   // static native fns: sbi_tree(node: any?): Array<Tuple<int, int>>?, sleep(d: duration), defrag(),
   //   on_files_put(handler: function?), on_files_get(handler: function?)   (handler(path: String): path relative to the
   //   project, eg. `files/alice/x.csv`, which `File` and the readers open as is)
@@ -735,8 +735,8 @@ Verify signatures over `req.body`, never a re-serialized object (different bytes
 #### System
 ```gcl
 type System {
-  // static native fn exec(path: String, params: Array<String>): String   // 9.0: returns stdout AND stderr combined; a non-zero exit throws naming the code with the last 4 KB of output
-  // static native fn spawn(path: String, params: Array<String>): ChildProcess   // the child starts with no signal blocked, so SIGTERM stops it
+  // static native fn exec(path: String, params: Array<String>): String   // 9.0: returns stdout AND stderr combined; a non-zero exit throws naming the code with the last 4 KB of output; a cancel of the task stops the command
+  // static native fn spawn(path: String, params: Array<String>): ChildProcess   // own process group, no signal blocked, SIGPIPE at its default
   // static native fn tz(): TimeZone
   // static native fn getEnv(key: String): String?
   // @expose @permission("admin") static native fn get_all_envs(): Array<Tuple<String, String?>>
@@ -756,6 +756,8 @@ type ChildProcess {
 }
 // code: exit code, or 128 + the signal that ended it (137 SIGKILL, 143 SIGTERM; was 1 before upstream `57512d579`)
 type ChildProcessResult { code: int; stdout: String; stderr: String; }
+// Lifetime (upstream a01c7a47a): the child outlives its handle and a task that ends on its own, but a cancel of that task
+// (Task::cancel, --request_ttl) and the stop of the server stop it and its own children: SIGTERM, SIGKILL 5 s later (at once on Windows)
 
 var child  = System::spawn("/usr/bin/sleep", ["10"]);
 var result = child.wait();    // ChildProcessResult
@@ -906,6 +908,8 @@ type Identity {
   //     (changed upstream `6070615de`: also drops grants others extend to it; open sessions end at once (token -> anonymous);
   //      id never reused; its tasks are cancelled (but the caller's), streams stop, Task::events close; files/<name>/ is now
   //      *deleted* with its files (a name that isn't one path segment keeps it; throws if deletion fails, identity already gone))
+  // @expose @permission("admin")  static native fn repair_names(): Array<String>   (new, upstream a01c7a47a: drops and returns the names whose id is
+  //      now another identity's or nobody's, as an old `greycat restore` left; [] when sound, safe to call at every start from `main`)
   // @expose @permission("admin")  static native fn grant(name: String, target: String, permission: String): bool    (9.0 signature; false if already held)
   // @expose @permission("admin")  static native fn revoke(name: String, target: String, permission: String): bool   (9.0 signature; false if not held)
   // @expose @permission("admin")  static native fn grant_permission(name: String, holders: String, permission: String): bool    (new: grant to every role holding `holders`)
@@ -920,7 +924,7 @@ var caller_id = Identity::current_id();   // 0 if unauthenticated
 var token     = Identity::login("alice", "secret");
 ```
 
-**Permissions / roles (`runtime.gcl`).** Permissions: `public`, `admin`, `api` (exposed functions, not webroot files), `debug`, `world` (create worlds, remove/reset the ones one created), and **new in 9.0** `files:read`, `files:write`, `tasks:read`, `tasks:cancel` (on every identity's files/tasks when the role holds them, else per grant). Roles: `public` = public; `admin` = public, admin, api, debug, world, files:read, files:write, tasks:read, tasks:cancel; `user` = public, api.
+**Permissions / roles (`runtime.gcl`).** Permissions: `public`, `admin`, `api` (exposed functions, not webroot files), `world` (create worlds, remove/reset the ones one created), and **new in 9.0** `files:read`, `files:write`, `tasks:read`, `tasks:cancel` (on every identity's files/tasks when the role holds them, else per grant). Roles: `public` = public; `admin` = public, admin, api, world, files:read, files:write, tasks:read, tasks:cancel; `user` = public, api. **Breaking (upstream `a01c7a47a`): the `debug` permission is gone**; what it guarded (`sample` / `info` / `search` of the node types, `node::resolve_all`, `Table::applyMappings`, `Runtime::info` / `root` / `program`) needs `admin`, and a `@role` or `@permission` still naming `debug` fails to build. A caller holding `admin` may call any function over HTTP, exposed or not.
 
 ```gcl
 Identity::create("team-grid", "public");                     // a group: no password, its folder is shared
@@ -984,7 +988,7 @@ Supporting `@volatile` types include: `McpInitializeParams` / `McpInitializeResu
 
 `Writer<T>` and `Reader<T>` are `abstract type`s; use a concrete implementation. `Writer` has `write(v: T)` and `flush()`; `Reader` has `read(): T`, `can_read(): bool`, `available(): int` and a public `pos: int?`.
 
-**`for` over a Reader (new, upstream `fe5bb1e21`).** `for (i, rec in reader)` walks a `TextReader`, `CsvReader`, `JsonReader`, `GcbReader` or `GcxReader` (also typed `Reader<T>`) from where it stands: `i` numbers the records from 0, `rec` is what `read()` returns. After a `break`, `read()` goes on past the last bound record; the body can `await`; a range throws. `BinReader`, `NodeReader`, `WorldChangesReader` and `WorldDiffReader` do not iterate: loop on `can_read()`.
+**`for` over a Reader (new, upstream `fe5bb1e21`).** `for (i, rec in reader)` walks a `TextReader`, `CsvReader`, `JsonReader`, `GcbReader` or `GcxReader` (also typed `Reader<T>`) from where it stands: `i` numbers the records from 0, `rec` is what `read()` returns. After a `break`, `read()` goes on past the last bound record; the body can `await`; a range throws. Since upstream `a01c7a47a` it also walks a `NodeReader`, `WorldChangesReader`, `WorldDiffReader` and `FileWalker`. `BinReader` does not iterate: loop on `can_read()`.
 
 #### GcbWriter<T> / GcbReader<T>
 GreyCat Binary (ABI-encoded) serialization.
@@ -996,6 +1000,7 @@ writer.flush();
 var reader = GcbReader<MyType> { path: "/data/output.gcb" };
 while (reader.can_read()) { process(reader.read()); }
 ```
+The file may come from anyone (upstream `a01c7a47a`): `read` throws on damaged bytes, on a value that does not fit `T` or the types it declares, and on one nested deeper than 512 objects or containers (which `GcbWriter` still writes).
 
 #### GcxWriter<T> / GcxReader<T> (new, upstream `6070615de`)
 GreyCat exchange format (`.gcx`): a self-describing binary stream of values that does **not** depend on the ABI, so a program whose types changed, or a tool outside GreyCat, can still read it. Type / field / enum-entry names go once into a dictionary at the end of the file, written by `close()` — **the file is readable only once closed** (a never-closed file is rejected).
@@ -1065,7 +1070,7 @@ while (reader.can_read()) { process(reader.read()); }
 Parse / serialize JSON strings.
 ```gcl
 type Json<T> {
-  // static native fn parse(data: String): T                                  (now static: `Json<T>::parse(data)`, builds no instance; breaking)
+  // static native fn parse(data: String): T                                  (now static: `Json<T>::parse(data)`, builds no instance; breaking. Throws past 1024 nested objects / arrays / maps, 512 where `any` is expected)
   // static native fn parse_tagged(data: String, type_tag: JsonTypeTag): T    (replaces the `type_tag` field; see JsonReader::type_tag)
   // static native fn to_string(value: any?): String
 }
@@ -1162,14 +1167,15 @@ File::mkdir("/data/archive");
 ```gcl
 type FileWalker {
   private path: String;   // set in the literal, not readable afterwards
-  // native fn isEmpty(): bool, next(): File?
+  pos: int?;              // entries already read; a restored walker (suspend/resume) lists again and skips them
+  // native fn can_read(): bool   // throws when `path` is not a folder that can be listed
+  // native fn read(): File       // next file or folder; a folder's path ends with `/`, its size is null; throws past the end
 }
-var walker = FileWalker { path: "/data" };
-while (!walker.isEmpty()) {
-  var f = walker.next();
-  if (f != null && !f.isDir()) { println(f.path); }
+for (_, f in FileWalker { path: "/data" }) {   // binds the entry number from 0 and its File; the body can await
+  if (!f.isDir()) { println(f.path); }
 }
 ```
+One folder, not recursive, no particular order. **Breaking (upstream `a01c7a47a`):** `isEmpty()` / `next(): File?` were replaced by `can_read()` / `read(): File`.
 
 ### HTTP Client
 

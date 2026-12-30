@@ -369,6 +369,10 @@ typedef struct {
     const gc_program_t *prog;
     gc_allocator_t *allocator;  // Per-call allocator (see gc/alloc.h)
     bool flattening;            // Internal: set while the machine is flattening (serializing) a value graph
+    // New (upstream a01c7a47a), internal to the decoder:
+    bool outside;               // The bytes being decoded were not written by the store, and are checked
+    u16_t outside_depth;        // While `outside`: levels of objects that may still open
+    u32_t outside_elements;     // While `outside`: elements the containers may still hold, all together
 } gc_ctx_t;
 ```
 
@@ -444,8 +448,8 @@ typedef enum gc_error_code {
 |----------|-----------|-------------|
 | `gc_machine__call_function` | `bool gc_machine__call_function(gc_machine_t *ctx, const gc_program_function_t *fn, gc_slot_t self, gc_type_t self_type, const gc_slot_t *params, const gc_type_t *params_type, u32_t nb_params, gc_slot_t *marked_res, gc_type_t *marked_res_type)` | Synchronously invoke `fn` (native or bytecode) from a C context with the given `self` and `params`. Always writes the result through `*marked_res` / `*marked_res_type`; the bool return is the Result<T, E> Ok/Err discriminator. On failure `*marked_res` is an `Error` object (type `gc_core_Error`) and `*marked_res_type` is `gc_type_object`; in both branches `ctx`'s error state is left clean. The caller owns one mark on `*marked_res` when it is an object and must call `gc_object__un_mark` when done. |
 | `gc_machine__push_function` | `void gc_machine__push_function(gc_machine_t *ctx, const gc_program_function_t *fn, gc_slot_t self, gc_type_t self_type, const gc_task_t *task)` | Push a function frame onto the execution stack |
-| `gc_machine__load` | `gc_type_t gc_machine__load(const gc_machine_t *ctx, char *data, u32_t len, gc_slot_t *value)` | Deserialize a slot from raw binary data |
-| `gc_machine__lru_add` | `void gc_machine__lru_add(gc_machine_t *ctx, gc_block_t *page)` | Add a block to the LRU cache |
+| `gc_machine__load` | `gc_type_t gc_machine__load(const gc_machine_t *ctx, char *data, u32_t len, gc_slot_t *value)` | Deserialize one value (format of `gc_slot__save`: type byte + value) from raw bytes, **checked** (upstream `a01c7a47a`): `gc_type_error` on truncated or inconsistent input, a value nested more than 512 levels, or one that does not fit the types it declares; `gc_type_null` for an unresolved function reference. Bytes past the value are ignored. An object comes back with one mark the caller owns. The decoder to use for untrusted bytes. |
+| `gc_machine__lru_add` | `void gc_machine__lru_add(gc_machine_t *ctx, gc_block_t *page)` | Add a block to the LRU cache (exported with `gc_sdk` since upstream `a01c7a47a`) |
 
 ### Usage Examples
 
@@ -627,6 +631,9 @@ if (res_type == gc_type_object) {
 // Grounded in core/src/machine.c / src/store/zone.c
 gc_slot_t value;
 gc_type_t value_type = gc_machine__load(ctx, data, len, &value);
+if (value_type == gc_type_error) {
+    return;   // truncated, inconsistent, too deep, or not fitting its declared types
+}
 if (value_type == gc_type_object) {
     use_object(value.object);
     gc_object__un_mark(value.object, ctx);
@@ -671,6 +678,11 @@ struct gc_program {
         gc_program_enum_map_t time_zone;          //   TimeZone    <-> dtz zone index (gc/time.h)
         gc_program_enum_map_t float_precision;    //   FloatPrecision entry -> precision step (0 = p1 .. 10 = p10000000000), filled by the std link
     } enums;
+    // New (upstream a01c7a47a), appended so earlier offsets do not move. Internal to compiled (`--native`) code:
+    struct { void *fns; const gc_program_op_t **b; u32_t size; } native;  // Compiled bodies installed, by function offset
+    u32_t ops_own_size;                           // Ops of the program itself, compiled-function skeletons left out: read with gc_program__own_ops
+    struct { gc_program_header_fn_t *data; u32_t size; u32_t capacity; } header_fns;       // {fn_off, lib, index}: functions of header libraries
+    struct { gc_program_header_copy_t *data; u32_t size; u32_t capacity; } header_copies;  // {copy, of, binding, self}: generic copies the compile made
 };
 
 /// New in 9.0. Converts the entries of one enum to the fixed C values it stands for, and back, BY ENTRY NAME
@@ -796,6 +808,9 @@ struct gc_program_function {
                                     // the server writes the response it returns
     bool has_native_body : 1;       // New (upstream 9bafd68ea): a GCL function a native library (`greycat build --native`)
                                     // gave a body: its frames run that body. Set when the library is installed.
+    bool is_erased : 1;             // New (upstream a01c7a47a): a generic body no call may run a copy of, whose `T` is always `any?`
+    bool is_header : 1;             // New (upstream a01c7a47a): declared `native fn` in the header of a library (lib/<name>/native/),
+                                    // its body comes from the compiled file of that library
     // (`is_raw` / `@raw` was REMOVED in 9.0 — return runtime::HttpResponse instead)
     u64_t permissions_mask;         // Required permissions bitmask
     gc_program_src_id_t source;     // Source location
@@ -882,6 +897,7 @@ struct gc_program_library {
     gc_hook_function_t *worker_start;  // Called on each worker start
     gc_hook_function_t *worker_stop;   // Called on each worker stop
     gc_hook_function_t *codegen;       // Called by `greycat codegen <lang>` (lib acts as generator)
+    gc_task_end_hook_t *task_end;      // New (upstream a01c7a47a): called when a task whose key was asked ends (gc_task__key)
     // `install` hook REMOVED in 9.0 (`greycat install` only downloads: no build, no install hooks)
 };
 ```
@@ -1015,7 +1031,7 @@ typedef struct gc_program_op {
 The GreyCat VM bytecode instruction set. Used internally by the interpreter.
 
 <details>
-<summary>Full opcode list (141 opcodes, 0-140; <code>GC_PROGRAM_OPCODE_LAST</code> = <code>for_do_reader</code>)</summary>
+<summary>Full opcode list (142 opcodes, 0-141; <code>GC_PROGRAM_OPCODE_LAST</code> = <code>compiled</code>)</summary>
 
 **Renumbered in 9.0:** the five `push_node_time` / `push_node_list` / `push_node_index` / `push_node_geo` opcodes became one `push_node_empty` (44, operand = the node type: nodeTime, nodeList, nodeIndex, nodeSet, nodeIndexSet or nodeGeo), so every opcode after it moved down by 3.
 
@@ -1103,6 +1119,7 @@ The GreyCat VM bytecode instruction set. Used internally by the interpreter.
 | 138 | `for_do_node` | Same, source typed as a node collection |
 | 139 | `for_do_cursor` | Same, source typed as a node cursor |
 | 140 | `for_do_reader` | Same, source typed as a Reader |
+| 141 | `compiled` | **New (upstream `a01c7a47a`).** Filler op of a function whose body is compiled and whose bytecode does not ship. Never interpreted (entering it fails the task), never in a `.gcp` file |
 
 To recognize a loop step, call `static inline bool gc_program_opcode__is_for_do(const gc_program_opcode_t op)` (new): true for `for_do` and its five typed forms. Comparing with `gc_program_opcode_for_do` alone misses the typed ones.
 
@@ -1258,13 +1275,35 @@ The compiled program has a specified binary format (`core/doc/gcp-format.md`). M
 | `gc_program__finalize(program)` | Finalize and free a program created with `gc_program__create` / `gc_program__create_from_abi`. |
 | `gc_program_library__set_lib_hooks(lib, start, stop)` | Set library start/stop hooks. |
 | `gc_program_library__set_worker_hooks(lib, start, stop)` | Set worker start/stop hooks. |
+| `gc_program_library__set_task_end_hook(lib, hook)` | **New (upstream `a01c7a47a`).** `hook` (`gc_task_end_hook_t`) runs on the worker once the code of a task is over, whatever its outcome and before it commits, only for a task whose key was asked with `gc_task__key`. End there the threads started for the task. See plugin_development.md, *Task-Bound Processes and Threads*. |
 | `gc_program_library__set_codegen_hook(lib, hook)` | Set the library's code-generation hook, invoked by `greycat codegen <lang>` when `<lang>` names this library. |
 | ~~`gc_program_library__set_install_hook`~~ | **Removed in 9.0** with the `install` field: `greycat install` only downloads (no build, no install hooks). Do post-install setup in `lib_start` instead. |
 | `gc_lib_std__link(prg, lib)` | Link the standard library to a program. |
+| `static inline u32_t gc_program__own_ops(const gc_program_t *prog)` | **New (upstream `a01c7a47a`).** Count of the program's own ops, skeletons of compiled functions left out. Any pass walking `prog->ops` op by op must stop here, not at `ops.size`. |
 
 #### Internal Map Operations
 
 **Removed in 9.0:** `gc_program_map__put` / `gc_program_map__hash_off` / `gc_program_map__get_key` (with `gc_program_map_t`). Program name indexes are `gc_u32_map_t` (`gc_u32_map__get` / `__put`, see api_collections.md); look a name up with `gc_program__resolve_symbol` + the `gc_program__resolve_*` helpers.
+
+### Shared-Object Entry Point (`gc/library.h`, new)
+
+**Breaking (upstream `a01c7a47a`; included by `greycat.h`).** GreyCat looks up one symbol, `gc_library_init`, in every shared object it loads; it used to look up `gc_lib_<name>__link`. `greycat codegen c` generates it in `nativegen.c`: regenerate and rebuild. A file without it, of another format, or built against another major is refused.
+
+```c
+#define GC_LIBRARY_FORMAT 1
+#define GC_LIBRARY_INIT "gc_library_init"     // the symbol looked up
+#define GC_NATIVE_PROJECT_LIB "project"       // reserved: no library may take this name (lib/project/native/)
+
+typedef struct {
+    u32_t format;                             // GC_LIBRARY_FORMAT
+    const char *version;                      // version of the greycat whose headers it was built against; another major is refused
+    bool (*link)(gc_program_t *prog, gc_program_library_t *lib);  // C natives: resolve ids, link functions, set hooks; null in a file of compiled functions
+    const struct gc_native_library *compiled; // compiled functions (`greycat build --native`); null in a file of C natives
+} gc_library_t;
+
+// What the library exports (GC_LIB_ENTRY gives it default visibility / dllexport):
+GC_LIB_ENTRY const gc_library_t *gc_library_init(void);
+```
 
 ### Duration Units (`gc/duration.h`, new in 9.0)
 
@@ -1306,22 +1345,22 @@ typedef struct gc_program_type_field_format {
 | `gc_compiler_tags_max` | 2 | Max compiler tags per function |
 | `GC_PROGRAM_INHERITANCE_MAX_DEPTH` | 8 | Ancestors a type holds in `super_types`, nearest first — **not a depth limit** (was `4`, and a limit, before upstream `6070615de`): an is-a check scans these slots, then walks `super_type` from `gc_program_type__super_past_slots` for a deeper chain. Changes `sizeof(gc_program_type_t)` and every field offset after `super_types` — rebuild plugins. |
 | `GC_PROGRAM_TEMPLATE_MAX_NESTED` | 4 | Maximum nested generic type depth |
-| `GC_PROGRAM_FORMAT_VERSION` | `4u` | **New (upstream `9bafd68ea`).** Format version of the `.gcp` file `gc_program__save` writes (`core/doc/gcp-format.md`). |
-| `GC_PROGRAM_FORMAT_VERSION_MIN` | `2u` | **New.** Oldest format version `gc_program__load` reads. Version 2 is version 3 without the opcodes after `push_obj_g`; version 3 is version 4 without `call_met_slot`, `call_met_slot_u`, `node_fits` and `push_node_g`, its `unref` operands and the payload types of its `unref_ofield` 0. |
-| `GC_PROGRAM_OPCODE_LAST` | `gc_program_opcode_for_do_reader` (140) | The last opcode, for tables indexed by opcode (was `ret_none` (135) before upstream `fe5bb1e21`). |
+| `GC_PROGRAM_FORMAT_VERSION` | `5u` | Format version of the `.gcp` file `gc_program__save` writes (`core/doc/gcp-format.md`). Was `4u` before upstream `a01c7a47a`. |
+| `GC_PROGRAM_FORMAT_VERSION_MIN` | `2u` | **New.** Oldest format version `gc_program__load` reads. Version 2 is version 3 without the opcodes after `push_obj_g`; version 3 is version 4 without `call_met_slot`, `call_met_slot_u`, `node_fits` and `push_node_g`, its `unref` operands and the payload types of its `unref_ofield` 0; version 4 is version 5 without the header functions section. |
+| `GC_PROGRAM_OPCODE_LAST` | `gc_program_opcode_compiled` (141) | The last opcode, for tables indexed by opcode (was `for_do_reader` (140) before upstream `a01c7a47a`). |
 | `GC_PROGRAM_PUSH_NODE_G_VALUE` | `1u` | **New (upstream `270b34068`).** Bit 0 of the `push_node_g` operand, whose higher bits index the function's generic literals: set, the literal is a `node<T> { v }` taking the value on top; clear, an empty node collection. |
 | `GC_PROGRAM_PUSH_ARR_GUESSED` | `0x80000000u` | **New.** Bit 31 of the `push_arr` operand (low 31 bits count the elements): the C compiler guessed the element type of the `[...]` literal, so an element that does not fit makes the Array untyped instead of raising. |
 
 ### Usage Examples
 
-These examples mirror the real GreyCat runtime: the program (`gc_program_t`) is created once from the ABI, native code is linked into it during the library `__link` callback, and type/field metadata is queried from the program tables during introspection (code generation, serialization, CSV/JSON parsing).
+These examples mirror the real GreyCat runtime: the program (`gc_program_t`) is created once from the ABI, native code is linked into it during the library `link` callback, and type/field metadata is queried from the program tables during introspection (code generation, serialization, CSV/JSON parsing).
 
 #### Linking native functions and types into a program
 
-Inside a library link function (`<lib>__link(gc_program_t *prg, gc_program_library_t *lib)`), resolve each symbol then bind the native body. Module-level functions use `gc_program__link_mod_fn`; type methods use `gc_program__link_type_fn`. This is exactly the pattern emitted by `nativegen`.
+Inside a library link function (the `link` of the `gc_library_t` that `gc_library_init` returns), resolve each symbol then bind the native body. Module-level functions use `gc_program__link_mod_fn`; type methods use `gc_program__link_type_fn`. This is exactly the pattern emitted by `nativegen`.
 
 ```c
-bool mylib__link(gc_program_t *prg, gc_program_library_t *lib) {
+static bool mylib__link(gc_program_t *prg, gc_program_library_t *lib) {
     bool res = true;
 
     // Resolve your module's offset once (the GCL module that declares the natives).
@@ -1345,6 +1384,10 @@ bool mylib__link(gc_program_t *prg, gc_program_library_t *lib) {
 
     return res;
 }
+
+static const gc_library_t mylib_library = {.format = GC_LIBRARY_FORMAT, .version = "9.0", .link = mylib__link};
+
+GC_LIB_ENTRY const gc_library_t *gc_library_init(void) { return &mylib_library; }
 ```
 
 A library hook has the `gc_hook_function_t` signature and returns success:

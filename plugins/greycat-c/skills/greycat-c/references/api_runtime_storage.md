@@ -161,6 +161,9 @@ typedef struct {
 | `gc_host__get_task_status` | `bool gc_host__get_task_status(gc_host_t *self, i64_t task_id, gc_task_status_t *status)` | Query the current status of a task. |
 | `gc_task__expected_steps` | `void gc_task__expected_steps(const gc_machine_t *ctx, i64_t total_expected_steps)` | **New (upstream `e7630e693`).** Set how many steps the task running `ctx` expects, as GCL `Task::expected_steps` does. A job reports to its parent task. No-op outside a task. |
 | `gc_task__add_steps` | `void gc_task__add_steps(gc_machine_t *ctx, i64_t steps)` | **New (upstream `e7630e693`).** Add steps done to the task running `ctx`, as GCL `Task::add_steps` does; notifies task event subscribers (SSE `task-progress`) when the whole percentage moved. No-op outside a task. |
+| `gc_task__key` | `u64_t gc_task__key(const gc_machine_t *ctx)` | **New (upstream `a01c7a47a`).** Key of the task running `ctx`, unique for as long as greycat runs (no other task or `await` job ever has it); `0` outside a task. Keep it to attach what the library starts from another thread. From the first call on, the end of the task runs the task end hooks (`gc_program_library__set_task_end_hook`). |
+| `gc_task__attach_process` | `void gc_task__attach_process(u64_t task_key, i64_t pid)` | **New (same).** Attach process `pid`, which the library started and reaps itself, to a task: greycat stops it and every process it started when the task is cancelled, runs out of time, or ends (SIGTERM, SIGKILL 5 s later; at once on Windows, where the caller holds a handle of the process). A task already over stops it at once; key `0` does nothing. Thread-safe; call it before the library may reap the process. |
+| `gc_task__interrupted` | `bool gc_task__interrupted(const gc_machine_t *ctx)` | **New (same).** Whether the task was cancelled, ran out of time, or is interrupted by the stop of the server: native code gives up what it still waits for. |
 | `gc_host__add_request` | `bool gc_host__add_request(u32_t fn, char *data, u32_t data_len)` | Add a request to the host's request queue. |
 | `gc_host__run_function` | `u32_t gc_host__run_function(const gc_host_t *self)` | **New in 9.0.** The function (offset into the program's `functions`) the command is about to run in-process — `greycat run`, and `backup` / `stats` / `token` / `user` without a server; `0` for every other command (incl. `serve`). Set before libraries start, so a `lib_start` hook can prepare for that one function only. |
 | `gc_host__options` | `const gc_env_slot_t *gc_host__options(const gc_host_t *self)` | **New in 8.2.** Configuration the process resolved from CLI flags, the environment, and the `.env` file — indexed by `gc_env_options_offset_t`, `gc_env_options_len` entries long. Settled before any library is linked and read-only afterwards, so the pointer stays valid for the lifetime of the host. See [gc/env.h](#gcenv-h). |
@@ -406,6 +409,7 @@ typedef enum {
     gc_env_options__token,
     gc_env_options__workers_large,
     gc_env_options__max_args_memory,
+    gc_env_options__max_call_size,   // New (upstream a01c7a47a) — inserted here, NOT appended: everything below moved up by one
     gc_env_options__cache_ratio_small,
     gc_env_options__cache_ratio_large,
     gc_env_options__task_class,
@@ -435,8 +439,13 @@ typedef enum {
     gc_env_options__keep_store,      // New (upstream 9bafd68ea)
     gc_env_options__drop_credentials,// New (upstream 9bafd68ea)
     gc_env_options__max_backup_deltas,// New (upstream fe5bb1e21) — inserted before io_threads, which moved up by two
-    gc_env_options__full,            // New (upstream fe5bb1e21)
+    gc_env_options__backup_full,     // Renamed from __full (upstream a01c7a47a), same place
+    gc_env_options__lib,             // New (upstream a01c7a47a) — inserted before io_threads
     gc_env_options__io_threads,      // New (upstream 57512d579)
+    gc_env_options__native_target,   // New (upstream a01c7a47a), as are the three below
+    gc_env_options__native_target_std,
+    gc_env_options__backup_memory_ratio,
+    gc_env_options__stop_timeout,
     // do not move that last one, it serves as an automatic length marker
     gc_env_options_len,
 } gc_env_options_offset_t;
@@ -483,14 +492,19 @@ typedef enum {
 | `gc_env_options__acme_directory` | `--acme_directory` / `GREYCAT_ACME_DIRECTORY` | Let's Encrypt v2 URL (`.str`) | **New.** ACME directory URL. |
 | `gc_env_options__paste` | `--paste` / `GREYCAT_PASTE` | `false` (`.b`) | **New.** `greycat login`: paste a registry token at the prompt instead of approving in the browser. |
 | `gc_env_options__compiler` | `--compiler` / `GREYCAT_COMPILER` | `"c"` (`.str`; `c` / `lang`) | **New (upstream `9bafd68ea`), inserted after `__task_retention` — not appended**, so `__tls`, `__acme`, `__acme_email`, `__acme_directory`, `__paste` each moved up by one (ABI-breaking for raw stored offsets; rebuild plugins, use the enumerator names). Compiler that builds the project: `c` (built into greycat) or `lang` (the language tools in `lib/lang`). `build`, `run`, `test`, `bytecode`, `codegen`, `serve`. |
-| `gc_env_options__native` | `--native` / `GREYCAT_NATIVE` | `false` (`.b`) | **New** (appended, as are the three below). Also compile the program's functions to native code: into `project.gcn` (`greycat build --native`) or for the run (`greycat test --native`). |
-| `gc_env_options__native_load` | `--native_load` / `GREYCAT_NATIVE_LOAD` | `true` (`.b`) | **New.** Run the functions of `project.gcn` (the native code `greycat build --native` wrote) when present; such functions get `gc_program_function_t.has_native_body`. `run`, `test`, `serve`. |
+| `gc_env_options__native` | `--native` / `GREYCAT_NATIVE` | `false` (`.b`) | **New** (appended, as are the three below). Also compile the program's functions to native code: into `lib/project/native/` (`greycat build --native`; was `project.gcn` before upstream `a01c7a47a`) or for the run (`greycat test --native`). |
+| `gc_env_options__native_load` | `--native_load` / `GREYCAT_NATIVE_LOAD` | `true` (`.b`) | **New.** Run the native code of the published library bundles (`lib/<name>/native/`) and of `lib/project/native/` when present; `false` also makes `build --native` compile every library again. Such functions get `gc_program_function_t.has_native_body`. `run`, `test`, `serve`. |
 | `gc_env_options__keep_store` | `--keep_store` / `GREYCAT_KEEP_STORE` | `false` (`.b`) | **New.** `greycat test`: keep the store of a module whose test failed, and print where. |
 | `gc_env_options__drop_credentials` | `--drop_credentials` / `GREYCAT_DROP_CREDENTIALS` | `false` (`.b`) | **New.** `greycat restore` without the archive's passwords and tokens (which a missing or different `gcdata/security/private_key` cannot check). |
 | `gc_env_options__max_backup_fulls` | `--max_backup_fulls` / `GREYCAT_MAX_BACKUP_FULLS` | `3` (`.i64`) | **Renamed from `gc_env_options__max_backup_files`** (upstream `fe5bb1e21`; same slot, source-breaking; the CLI flag and `GREYCAT_MAX_BACKUP_FILES` are renamed too). Full backups kept in `backup_path`, each with its deltas. |
 | `gc_env_options__max_backup_deltas` | `--max_backup_deltas` / `GREYCAT_MAX_BACKUP_DELTAS` | `287` (`.i64`) | **New (upstream `fe5bb1e21`), inserted before `__io_threads`, not appended.** Deltas a backup chain holds before `Runtime::backup()` writes a full one again; `0`: every backup is a full one. |
-| `gc_env_options__full` | `--full` / `GREYCAT_FULL` | `false` (`.b`) | **New**, same. `greycat backup` writes a full backup (sets `max_backup_deltas` to 0); fails while a server holds the store. |
-| `gc_env_options__io_threads` | `--io_threads` / `GREYCAT_IO_THREADS` | `-1` (`.i64`; auto: `--workers`) | **New (upstream `57512d579`)**; its offset moved up by two at upstream `fe5bb1e21`. Threads that write evicted blocks to the store zones while their tasks go on, and read ahead the blocks of walks over nodes. `0`: each task writes its blocks itself and reads only what it asks for. `run`, `serve`, `dev`, `test`. The slot keeps the raw option, so a negative value means auto. |
+| `gc_env_options__backup_full` | `--backup_full` / `GREYCAT_BACKUP_FULL` | `false` (`.b`) | **Renamed from `gc_env_options__full`** (upstream `a01c7a47a`; `--full` / `GREYCAT_FULL` renamed too). `greycat backup` writes a full backup (sets `max_backup_deltas` to 0); fails while a server holds the store. |
+| `gc_env_options__backup_memory_ratio` | `--backup_memory_ratio` / `GREYCAT_BACKUP_MEMORY_RATIO` | `0.25` (`.f64`) | **New (upstream `a01c7a47a`).** Share of its worker's object cache a delta backup holds its keys in (above 0, at most 1); past it, they are sorted in runs on disk. |
+| `gc_env_options__max_call_size` | `--max_call_size` / `GREYCAT_MAX_CALL_SIZE` | `128 MiB` (bytes) | **New (same), inserted after `__max_args_memory`, not appended.** A call with a larger body answers `413` before any of it is read; `0`: no limit. Uploads to `/files` have none. `serve`. |
+| `gc_env_options__stop_timeout` | `--stop_timeout` / `GREYCAT_STOP_TIMEOUT` | `15s` (duration, µs) | **New (same).** Time the running tasks have to finish after a `SIGTERM` before they are cancelled; `0s` cancels at once. Ctrl-C has no limit. `run`, `serve`, `dev`. |
+| `gc_env_options__lib` | `--lib` / `GREYCAT_LIB` | `NULL` (`.str`) | **New (same), inserted before `__io_threads`.** With `greycat build --native`: build the native bundle of library `<name>` into `lib/<name>/native/` instead of the project's. |
+| `gc_env_options__native_target` / `__native_target_std` | `--native_target`, `--native_target_std` / `GREYCAT_NATIVE_TARGET`, `GREYCAT_NATIVE_TARGET_STD` | `NULL` (`.str`) | **New (same).** With `--native --lib`: cross-build the bundle for `x64-windows` / `arm64-windows` (`CC` = the clang of llvm-mingw), and the `lib/std` of a greycat of this version built for that target. |
+| `gc_env_options__io_threads` | `--io_threads` / `GREYCAT_IO_THREADS` | `-1` (`.i64`; auto: `--workers`) | **New (upstream `57512d579`)**; its offset moved again at upstream `fe5bb1e21` and `a01c7a47a`. Threads that write evicted blocks to the store zones while their tasks go on, and read ahead the blocks of walks over nodes. `0`: each task writes its blocks itself and reads only what it asks for. `run`, `serve`, `dev`, `test`. The slot keeps the raw option, so a negative value means auto. |
 | `gc_env_options__request_ttl` | `--request_ttl` | `20s` | Now cancels an RPC request still queued **or running** after this long, like any task; it answers `503` with the reason. Background tasks are not subject to it. |
 
 ### Usage Examples

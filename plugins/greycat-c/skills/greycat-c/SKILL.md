@@ -5,7 +5,7 @@ description: "GreyCat C API and GCL Standard Library reference. Use for: (1) Nat
 
 # GreyCat SDK - C API, Standard Library & Plugin Development
 
-Comprehensive reference for GreyCat native development (C API), the GCL Standard Library, and plugin development patterns. Tracks SDK **9.0** (headers re-verified 2026-12-23 against upstream `fe5bb1e21`).
+Comprehensive reference for GreyCat native development (C API), the GCL Standard Library, and plugin development patterns. Tracks SDK **9.0** (headers re-verified 2026-12-30 against upstream `a01c7a47a`).
 
 ## Changes since 8.4
 
@@ -27,6 +27,8 @@ Comprehensive reference for GreyCat native development (C API), the GCL Standard
 
 **Since `57512d579` (rebuild plugins):** env options `gc_env_options__max_backup_deltas` and `__full` were **inserted before `__io_threads`** (which moved up by two), and `__max_backup_files` was renamed `__max_backup_fulls`; opcodes 136-140 (`for_do_array` / `_map` / `_node` / `_cursor` / `_reader` = `GC_PROGRAM_OPCODE_LAST`; format version still 4), recognized with `gc_program_opcode__is_for_do`; `gc_alloc__align_accounted`. **Stdlib:** `Runtime::backup()` replaces `backup_full()` / `backup_delta()`; `cursor()` and a cursor type on every keyed node and `nodeList`; `nodeTimeCursor.currentTime()` → `currentKey()`; `for` loops over cursors and Readers. A GCL function with a non-null return type that can reach the end of its body no longer compiles.
 
+**Since `fe5bb1e21` (regenerate with `greycat codegen c`, then rebuild — old binaries are refused):** the entry point is **`gc_library_init`** returning a `gc_library_t` (new `gc/library.h`), no longer `gc_lib_<name>__link` (`gc_lib_<name>__link_native` stays); the native file is **`lib/<name>/<name>.so` / `.dylib` / `.dll`**, no longer `.gclib`; `project` is a reserved library name. `gc_slot__load` is no longer exported: use `gc_machine__load`, now checked (512 levels, declared types). New `gc_task__key` / `gc_task__attach_process` / `gc_task__interrupted` and `gc_program_library__set_task_end_hook`. Opcode `compiled` (141, `GC_PROGRAM_OPCODE_LAST`), `.gcp` format 5, `gc_program__own_ops`, `gc_program_library_t.task_end`. Env options: `__max_call_size` **inserted** after `__max_args_memory` and `__lib` before `__io_threads`, `__full` renamed `__backup_full`, `__native_target(_std)`, `__backup_memory_ratio`, `__stop_timeout` appended. **Stdlib:** the `debug` permission is gone (`admin` instead); `FileWalker.isEmpty/next` → `can_read/read`; `for` over `FileWalker` / `NodeReader` / `World*Reader`; `await` inside a `for` over a node or cursor; cancelled tasks stop their child processes; `Identity::repair_names()`.
+
 **Stdlib (breaking):** `Task::header/headers/uri/body` + `@raw` removed → an `@expose`d fn takes `runtime::HttpRequest` (only param) / returns `runtime::HttpResponse`; `nodeList` is positional (`set` removed, `remove` shifts); grants are per permission (`IdentityGrantType` + `Identity.grants` removed; `grant/revoke(name, target, permission): bool`, `grant_permission`, `has_grant`; new permissions `files:read`/`files:write`/`tasks:read`/`tasks:cancel`); `License` / `LicenseType` / `RuntimeInfo.license` / `ErrorCode` removed; `Tensor.scale(value, inPlace: bool)`; `System::exec` returns stdout+stderr. **New:** `nodeSet<V>`, `nodeIndexSet<K, V>`, `nodeTimeSet<T>` / `nodeGeoSet<T>` (a set of values per time / per point), `Identity::sign_in(id, ttl)`, `Task::result(id)`, `Task.worker_id` / `.jobs`, `Identity::tokens` / `revoke_token(s)` / `IdentityToken`, `Runtime::program()`, `Tensor.mean/min/max`, `GeoBox.crosses_antimeridian/lobes`; task folders under `gcdata/tasks/<id>/` (`File::workingDir()`, kept `--task_retention`). Details: [standard_library.md](references/standard_library.md).
 
 ## Key Considerations
@@ -39,7 +41,7 @@ Comprehensive reference for GreyCat native development (C API), the GCL Standard
 - **`gc_machine__call_function` takes a `const gc_program_function_t *fn`.** On `false` the result is a synthesized `Error` object (`gc_type_object`); the caller owns one mark. `gc_machine__impersonate(ctx, user_id)` switches the effective user.
 - **Host/Scheduler (`gc/host.h`).** `gc_host__cancel_task(self, task_id, requester_id, requester_permissions, out_task)` is thread-safe and permission-checked; `gc_host__spawn_task` takes a `u64_t user_permissions` mask; `gc_host__options(self)` exposes resolved CLI/env config (`gc/env.h`); `gc_host__run_function(self)` tells a start hook which function `greycat run` will call. Periodic scheduling via `gc_scheduler_t` / `gc_periodic_task_t` / `gc_periodicity_t`. See [api_runtime_storage.md](references/api_runtime_storage.md).
 - **Nodes.** `gc_node__resolve` / `gc_machine_native__node_get` / `node_set_at` work across node kinds via a `u64_t node_ref`; `nodeList` positions are not raw keys since 9.0 (append only via `node_set_at(..., add_semantic = true, ...)`). Check a node's declared specialization with `gc_node__type_fits_strict` (generic-built nodes fit only `any` arguments) before trusting its element type.
-- **Native GCL bodies.** `greycat build --native` compiles GCL functions to `project.gcn`; at load (`--native_load`, default on) those functions get `has_native_body` and run native code — don't assume a non-`is_native` function is interpreted bytecode.
+- **Native GCL bodies.** `greycat build --native` compiles GCL functions into `lib/project/native/` (a library's own with `--lib=<name>`, into `lib/<name>/native/`); at load (`--native_load`, default on) those functions get `has_native_body` and run native code — don't assume a non-`is_native` function is interpreted bytecode.
 - **Tensors.** `gc_tensor_t` / `gc_tensor_descriptor_t` (`descriptor.type` is a `gc_tensor_type_t`); `data` survives a reshape to zero elements — test `descriptor.size`. A tensor over caller-owned data (`gc_machine__init_tensor` + proxy) must not be re-shaped. See [api_collections.md](references/api_collections.md).
 - **Streams (`gc/stream.h`, not in `greycat.h`).** Appends only fill a buffer (flushed by size / step / reader / clean shutdown); call `gc_stream__flush` before persisting a drain offset.
 - **Generic args are covariant (since `270b34068`).** A native that checks `Array<T>` / `Map<K,V>` arguments must not assume an exact match: use `gc_type_desc__generic_arg_fits` / `gc_program_type__fits`, and check writes against the value's own specialization.
@@ -181,6 +183,7 @@ void gc_text_normalizer_TextNormalizer__rejoinHyphenatedWords(gc_machine_t *ctx)
 ```c
 gc_program_library__set_lib_hooks(lib, lib_start, lib_stop);
 gc_program_library__set_worker_hooks(lib, worker_start, worker_stop);
+gc_program_library__set_task_end_hook(lib, task_end);     // optional: end what a task started (gc_task__key)
 gc_program_library__set_codegen_hook(lib, lib_codegen);   // optional: `greycat codegen <lang>`
 ```
 
@@ -190,7 +193,7 @@ gc_program_library__set_codegen_hook(lib, lib_codegen);   // optional: `greycat 
 
 **Load when:**
 - Building a new native plugin from scratch
-- Setting up CMake build configuration for .gclib output
+- Setting up CMake build configuration for .so / .dylib / .dll output
 - Implementing nativegen.c/h (symbol resolution, type/function linking)
 - Linking module-level native functions (gc_program__link_mod_fn) or type methods (gc_program__link_type_fn)
 - Managing library/worker lifecycle hooks

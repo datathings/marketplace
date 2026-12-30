@@ -68,7 +68,7 @@ Inside a native function, pick the allocator whose lifetime matches the data:
 | `((gc_ctx_t *)ctx)->allocator` (or `gc_machine__allocator(ctx)`) | Bound to the current native call / task scope. Reclaimed automatically. | Default for anything scoped to a single native function: scratch buffers, intermediate arrays, per-call result strings, any temporary memory that must not outlive the call. |
 | `gc_host__allocator(gc_host__get_global())` (or `gc_host__global_allocator()`) | Plugin-global, persists across threads and native calls. You own the free. | Module-level state allocated in `lib_start` and freed in `lib_stop`: global indices, caches, precomputed lookup tables that are too large for `static const`, per-plugin singletons. Requires your own mutex when multiple workers can touch it concurrently. |
 
-`gc_ctx_t` (see `gc/machine.h`) is `{ const gc_program_t *prog; gc_allocator_t *allocator; }`. The layout starts every `gc_machine_t`, so casting `(gc_ctx_t *)ctx` inside a native function — or calling `gc_machine__allocator(ctx)` — is the documented way to reach the per-call allocator.
+`gc_ctx_t` (see `gc/machine.h`) starts with `const gc_program_t *prog; gc_allocator_t *allocator;` (then decoder-internal fields). The layout starts every `gc_machine_t`, so casting `(gc_ctx_t *)ctx` inside a native function — or calling `gc_machine__allocator(ctx)` — is the documented way to reach the per-call allocator.
 
 ### Example — Per-Call Scratch Inside a Native
 
@@ -358,7 +358,7 @@ These are `static inline` functions for zero-overhead binary serialization. Writ
 
 | Function | Type Read |
 |----------|-----------|
-| `gc_buffer_read_bool_size_checked` | `bool` (1 byte) |
+| `gc_buffer_read_bool_size_checked` | `bool` (1 byte; any non-zero byte reads as `true` since upstream `a01c7a47a`) |
 | `gc_buffer_read_u8_size_checked` / `gc_buffer_read_i8_size_checked` | 1 byte |
 | `gc_buffer_read_u16_size_checked` | 2 bytes |
 | `gc_buffer_read_u32_size_checked` / `gc_buffer_read_i32_size_checked` / `gc_buffer_read_f32_size_checked` | 4 bytes |
@@ -762,8 +762,10 @@ gc_object__field_to_type(field)
 |----------|-----------|-------------|
 | `gc_slot__save` | `void gc_slot__save(gc_slot_t slot, gc_type_t slot_type, gc_buffer_t *buffer, const gc_machine_t *ctx, bool finalize)` | Serialize a slot to binary format (type byte + value) |
 | `gc_slot__save_value` | `void gc_slot__save_value(gc_slot_t slot, gc_type_t slot_type, gc_buffer_t *buffer, const gc_machine_t *ctx, bool finalize)` | Serialize a slot value only (no type byte) |
-| `gc_slot__load` | `gc_type_t gc_slot__load(gc_slot_t *slot, gc_block_t *owner, gc_buffer_t *buffer, const gc_machine_t *ctx)` | Deserialize a slot from binary format (reads type byte + value). Returns the type. |
-| `gc_slot__load_value` | `gc_type_t gc_slot__load_value(gc_type_t t, gc_slot_t *slot, gc_block_t *owner, gc_buffer_t *buffer, const gc_machine_t *ctx)` | Deserialize a slot value when the type is already known (skips type byte). |
+| ~~`gc_slot__load`~~ | — | **No longer exported (breaking, upstream `a01c7a47a`).** Decode a type byte + value with `gc_machine__load(ctx, data, len, &value)` (api_core.md), which also checks it. The name now belongs to an internal function with another signature, in `gc/decode.h`. |
+| `gc_slot__load_value` | `gc_type_t gc_slot__load_value(gc_type_t t, gc_slot_t *slot, gc_block_t *owner, gc_buffer_t *buffer, const gc_machine_t *ctx)` | Deserialize a slot value when the type is already known (skips type byte). **Not checked** against any declared type: only for bytes GreyCat itself wrote in its store. `gc_type_error` on truncated or inconsistent input. With `owner` NULL an object carries one mark the caller owns; otherwise the block owns it. |
+
+> **`gc/decode.h` (new, not in `greycat.h`, functions not exported to plugins)** holds the checked decoder behind `gc_machine__load`: `gc_slot__load` (checked), `gc_slot__load_trusted` (store bytes), `gc_decode__*`, `GC_DECODE_DEPTH_MAX` (512). A plugin uses `gc_machine__load`.
 
 ### Usage Examples
 
@@ -884,12 +886,12 @@ void gc_mymod_MyList__add(gc_array_t *self, gc_slot_t value, gc_type_t value_typ
 }
 ```
 
-#### Serializing and deserializing slots (`gc_slot__save`, `gc_slot__load`)
+#### Serializing and deserializing slots (`gc_slot__save`, `gc_machine__load`)
 
-`gc_slot__save` writes a type byte followed by the value; `gc_slot__load`
-reads it back, inferring and returning the type. Use `gc_slot__load_value`
-(and `gc_slot__save_value`) when the type is fixed and known on both ends, to
-skip the type byte.
+`gc_slot__save` writes a type byte followed by the value; `gc_machine__load`
+reads it back, checking it and returning the type. `gc_slot__load_value` (and
+`gc_slot__save_value`) skip the type byte when the type is fixed and known on
+both ends, but do not check the value: trusted bytes only.
 
 ```c
 // Write: serialize an object result into a response buffer (type byte + value).
@@ -897,9 +899,9 @@ gc_slot__save((gc_slot_t) {.object = res}, gc_type_object, buf, ctx, false);
 
 // Read back: type is inferred from the leading byte.
 gc_slot_t slot;
-gc_type_t slot_type = gc_slot__load(&slot, NULL, buf, ctx);
+gc_type_t slot_type = gc_machine__load(ctx, buf->data, (u32_t) buf->size, &slot);
 if (slot_type == gc_type_error) {
-    // truncated / corrupt payload
+    // truncated / corrupt payload, nested too deep, or not fitting its declared types
 }
 
 // Known-type fast path inside a block load (no type byte on the wire):

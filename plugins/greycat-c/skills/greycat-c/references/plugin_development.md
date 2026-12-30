@@ -35,11 +35,11 @@ A GreyCat native plugin consists of:
 1. **GCL definitions** (`.gcl`) - Type and function declarations in GreyCat language
 2. **C implementation** (`.c/.h`) - Native function bodies
 3. **Code generation** (`nativegen.c/h`) - Bridges GCL types to C symbols
-4. **Build system** (`CMakeLists.txt`) - Produces a `.gclib` shared library
+4. **Build system** (`CMakeLists.txt`) - Produces the shared library `<name>.so` / `.dylib` / `.dll` (was `.gclib` before 9.0)
 
 The flow:
 ```
-.gcl types/functions → nativegen resolves symbols → .c implements functions → .gclib output
+.gcl types/functions → nativegen resolves symbols → .c implements functions → lib/<name>/<name>.so (.dylib, .dll)
 ```
 
 ## Project Structure
@@ -48,11 +48,11 @@ The flow:
 my_plugin/
 ├── CMakeLists.txt              # Build configuration
 ├── include/
-│   ├── nativegen.h             # Generated: extern declarations for all type/field offsets
 │   └── my_plugin/
 │       └── my_module.h         # Module-specific headers
 ├── src/
-│   ├── nativegen.c             # Generated: symbol resolution and linking
+│   ├── nativegen.h             # Generated (`greycat codegen c`): extern declarations, field offsets
+│   ├── nativegen.c             # Generated: symbol resolution, linking, gc_library_init
 │   ├── my_module.c             # Native function implementations
 │   └── my_module_helpers.c     # Additional implementation files
 ├── example/
@@ -77,7 +77,7 @@ set(SOURCES
 add_library(${PROJECT_NAME} MODULE ${SOURCES})
 
 # Include paths
-target_include_directories(${PROJECT_NAME} PRIVATE include)
+target_include_directories(${PROJECT_NAME} PRIVATE include src)
 target_include_directories(${PROJECT_NAME} PRIVATE ${GREYCAT_INCLUDE})
 
 # Link greycat library
@@ -89,15 +89,19 @@ elseif (WIN32)
     target_link_libraries(${PROJECT_NAME} ${GREYCAT_LIB})
 endif ()
 
-# Output as .gclib (not .so/.dylib)
+# Output as <name>.so / .dylib / .dll, no `lib` prefix.
+# SUFFIX must be CMAKE_SHARED_LIBRARY_SUFFIX: a MODULE target alone takes .so on macOS.
 set_target_properties(${PROJECT_NAME} PROPERTIES
     NO_SONAME ON
     PREFIX ""
-    SUFFIX ""
+    SUFFIX ${CMAKE_SHARED_LIBRARY_SUFFIX}
     POSITION_INDEPENDENT_CODE ON
-    OUTPUT_NAME ${PROJECT_NAME}.gclib
+    OUTPUT_NAME ${PROJECT_NAME}
 )
+install(TARGETS ${PROJECT_NAME} DESTINATION "${CMAKE_SOURCE_DIR}/lib/${PROJECT_NAME}")
 ```
+
+**Breaking (upstream `a01c7a47a`):** GreyCat loads `lib/<name>/<name>.so` (`.dylib` on macOS, `.dll` on Windows), no longer `lib/<name>/<name>.gclib`; a project holding only the `.gclib` fails with a message naming both files. `project` is a reserved library name. Other shared objects the natives need may sit beside it in `lib/<name>/`, found through `-Wl,-rpath,$ORIGIN` (`@loader_path` on macOS). `lib/<name>/native/` holds the compiled GCL functions of the library (`greycat build --native --lib=<name>`), a separate file.
 
 ## GCL Type Definitions
 
@@ -260,8 +264,9 @@ u32_t gc_mymod_ModelParams = 0;
 // Forward declare the native link function
 extern bool gc_lib_my_plugin__link_native(gc_program_t *prog, gc_program_library_t *lib);
 
-// Main link entry point (called by GreyCat runtime)
-bool gc_lib_my_plugin__link(gc_program_t *prg, gc_program_library_t *lib) {
+// Link function, given to the runtime by gc_library_init below. The generated file does the same work with
+// static tables and loops instead of one statement per name; this is the unrolled equivalent.
+static bool gc_nativegen__link(gc_program_t *prg, gc_program_library_t *lib) {
     bool res = true;
 
     // Core type ids (any/String/Array/Tensor/...) are per program and already resolved by the
@@ -314,7 +319,19 @@ bool gc_lib_my_plugin__link(gc_program_t *prg, gc_program_library_t *lib) {
     // Call native setup (type configuration, hooks)
     return gc_lib_my_plugin__link_native(prg, lib);
 }
+
+// The one symbol greycat looks up in a shared object (gc/library.h)
+static const gc_library_t gc_nativegen_library = {
+    .format = GC_LIBRARY_FORMAT,
+    .version = "9.0",               // the greycat that ran codegen; another major is refused at load
+    .link = gc_nativegen__link,
+};
+GC_LIB_ENTRY const gc_library_t *gc_library_init(void) {
+    return &gc_nativegen_library;
+}
 ```
+
+**Breaking (upstream `a01c7a47a`):** the entry point is `gc_library_init`, the same in every library; GreyCat no longer looks up `gc_lib_<name>__link`. Run `greycat codegen c` again and rebuild. The function you write, `gc_lib_<name>__link_native`, keeps its name and signature.
 
 ## Library Lifecycle Hooks
 
@@ -401,6 +418,36 @@ static bool worker_stop(gc_unused gc_program_library_t *lib,
     return true;
 }
 ```
+
+### Task-Bound Processes and Threads
+
+**New (upstream `a01c7a47a`).** A library ties what it starts to the task that asked for it, so a cancel, a timeout or the stop of the server cleans it up:
+
+```c
+// program.h: typedef void(gc_task_end_hook_t)(gc_program_library_t *lib, gc_machine_t *ctx, u64_t task_key);
+
+// Runs on the worker once the code of the task is over, before it commits, for tasks whose key was asked.
+static void task_end(gc_unused gc_program_library_t *lib, gc_machine_t *ctx, u64_t task_key) {
+    while (my_threads_running(task_key)) {
+        if (gc_task__interrupted(ctx)) {     // cancelled meanwhile: stop waiting politely
+            my_threads_abort(task_key);
+        }
+        my_threads_wait_a_bit(task_key);
+    }
+}
+
+void gc_mymod__run_tool(gc_machine_t *ctx) {
+    const u64_t key = gc_task__key(ctx);     // 0 outside a task; also enables task_end for this task
+    const i64_t pid = my_spawn_tool();
+    gc_task__attach_process(key, pid);       // before the library may reap it; it still reaps it itself
+    my_wait_tool(pid);                       // returns early when a cancel stops the process
+}
+
+// in gc_lib_my_plugin__link_native:
+gc_program_library__set_task_end_hook(lib, task_end);
+```
+
+On stop, a library still busy after 2 s gets its child processes stopped, and the process exits without it after 10 s: a blocking native call should poll `gc_task__interrupted`.
 
 ### CLI Hooks (Codegen)
 
@@ -973,7 +1020,8 @@ void gc_mymod_Processor__process(gc_machine_t *ctx) {
 mkdir build && cd build
 cmake .. -DGREYCAT_INCLUDE=/path/to/greycat/include -DGREYCAT_LIB=/path/to/libgreycat.so
 make
-# Output: my_plugin.gclib
+make install
+# Output: lib/my_plugin/my_plugin.so (.dylib on macOS, .dll on Windows)
 ```
 
 ### Step 4: Use in GCL
